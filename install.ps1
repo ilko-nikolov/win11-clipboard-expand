@@ -1,0 +1,94 @@
+[CmdletBinding()]
+param(
+    [switch]$Rebuild,
+    [string]$InstallDir = (Join-Path $env:ProgramFiles "Win11ClipboardExpand")
+)
+
+$ErrorActionPreference = "Stop"
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "install.ps1 must run in an Administrator PowerShell prompt."
+}
+
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$DistDir = Join-Path $Root "dist"
+$SrcModDll = Join-Path $DistDir "cbdhsvc_mod.dll"
+$SrcCtlExe = Join-Path $DistDir "cbdhsvc_ctl.exe"
+
+if ($Rebuild -or -not (Test-Path $SrcModDll) -or -not (Test-Path $SrcCtlExe)) {
+    & (Join-Path $Root "build.ps1")
+}
+
+# Step 1: Back up current user pinned clipboard history BEFORE touching service state
+Write-Host "Backing up current pinned clipboard items to %LOCALAPPDATA%\ClipboardVault..."
+& $SrcCtlExe vault-backup
+
+# Step 2: Stop running user cbdhsvc_<LUID> service(s) so target binaries can be updated cleanly
+$svcs = @(Get-Service "cbdhsvc_*" -ErrorAction SilentlyContinue)
+$wasRunningNames = @()
+foreach ($s in $svcs) {
+    if ($s.Status -ne "Stopped") {
+        $wasRunningNames += $s.Name
+        Write-Host "Stopping $($s.Name)..."
+        Stop-Service -Name $s.Name -Force
+        $s.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(10))
+    }
+}
+
+# Step 3: Install binaries to Program Files
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+$DstModDll = Join-Path $InstallDir "cbdhsvc_mod.dll"
+$DstCtlExe = Join-Path $InstallDir "cbdhsvc_ctl.exe"
+Copy-Item -Path $SrcModDll -Destination $DstModDll -Force
+Copy-Item -Path $SrcCtlExe -Destination $DstCtlExe -Force
+Write-Host "Installed binaries to $InstallDir"
+
+# Step 4: Configure ServiceDll in HKLM\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters
+$RegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"
+$existing = (Get-ItemProperty -Path $RegPath -Name "ServiceDll").ServiceDll
+$origRecorded = (Get-ItemProperty -Path $RegPath -Name "OriginalServiceDll" -ErrorAction SilentlyContinue).OriginalServiceDll
+if (-not $origRecorded -and ($existing -notlike "*cbdhsvc_mod.dll")) {
+    Set-ItemProperty -Path $RegPath -Name "OriginalServiceDll" -Value $existing -Type ExpandString
+}
+Set-ItemProperty -Path $RegPath -Name "ServiceDll" -Value $DstModDll -Type ExpandString
+Write-Host "Updated ServiceDll -> $DstModDll"
+
+# Step 5: Register one-shot Self-Heal Scheduled Task (exits immediately unless Windows Update reset ServiceDll)
+$TaskName = "Win11ClipboardExpand-SelfHeal"
+$Action = New-ScheduledTaskAction -Execute $DstCtlExe -Argument "self-heal"
+$Triggers = @(
+    (New-ScheduledTaskTrigger -AtLogOn),
+    (New-ScheduledTaskTrigger -AtStartup)
+)
+$Principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+
+Register-ScheduledTask `
+    -TaskName $TaskName `
+    -Action $Action `
+    -Trigger $Triggers `
+    -Principal $Principal `
+    -Settings $Settings `
+    -Description "Restores Win11ClipboardExpand ServiceDll registration if reset by a Windows Feature Update." `
+    -Force | Out-Null
+Write-Host "Registered scheduled task '$TaskName'."
+
+# Step 6: Start cbdhsvc_<LUID> cleanly (also performs pre-start Vault restore under user token)
+if ($wasRunningNames.Count -gt 0) {
+    foreach ($name in $wasRunningNames) {
+        Write-Host "Starting $name..."
+        Start-Service -Name $name
+        (Get-Service -Name $name).WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
+    }
+} else {
+    $svc = Get-Service "cbdhsvc_*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($svc) {
+        Write-Host "Starting $($svc.Name)..."
+        Start-Service -Name $svc.Name
+        $svc.WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
+    }
+}
+
+Write-Host ""
+& $DstCtlExe status

@@ -1,0 +1,4 @@
+LIBRARY cbdhsvc_mod
+EXPORTS
+    ServiceMain @1
+    SvchostPushServiceGlobals @2

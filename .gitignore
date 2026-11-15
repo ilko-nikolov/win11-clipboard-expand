@@ -1,0 +1,19 @@
+# Build outputs and compiler artifacts
+dist/
+build/
+*.exe
+*.dll
+*.lib
+*.exp
+*.obj
+*.o
+*.pdb
+*.ilk
+
+# Local editor and OS files
+.vscode/
+.vs/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini

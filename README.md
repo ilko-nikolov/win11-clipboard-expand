@@ -1,0 +1,89 @@
+# Win11 Clipboard Expand
+
+[Bulgarian documentation](docs/README.bg.md) | [Agent guide](AGENTS.md)
+
+Native extension for Windows 11 Clipboard History (`Win + V`) that raises the hardcoded item count and byte size limits in `cbdhsvc.dll` without extra background processes, tray icons, or modified files in `C:\Windows\System32`.
+
+## Why Windows 11 drops full-screen screenshots and stops at 25 pins
+
+Two limitations are compiled directly into `ClipboardSettingsImpl` inside `C:\Windows\System32\cbdhsvc.dll`:
+
+1. Size limit (`4 MiB` per item, `5 MiB` total unpinned buffer, `10 MiB` on disk): uncompressed 32-bit BGRA bitmaps captured by PrintScreen or Snipping Tool (`CF_DIB` / `CF_DIBV5`) easily exceed `4 MiB`. For example, a `2560 x 1440` screenshot is `14,745,600` bytes (`14.06 MiB`), and a `3840 x 2160` screenshot is `31.64 MiB`. `ClipboardHistoryBuffer::AddHistoryItem` drops any item above `get_ClipboardHistoryMaxItemSizeInBytes()`.
+2. Pinned count limit (`25` items): `ClipboardHistoryBuffer::PinHistoryItemInternal` and `RestorePinnedItems` enforce `get_ClipboardHistoryMaxPinnedItemsCount()`. Existing community patches (including Windhawk's `expanded-clipboard` v0.7.5) patch `MaxItemsCount`, `MaxItemSizeInBytes`, and `MaxSizeInBytes`, but miss `get_ClipboardHistoryMaxPinnedItemsCount` (`vtable + 0x160`) and `get_ClipboardHistoryMaxDiskItemSizeInBytes` (`vtable + 0xD0`).
+3. Registry tweaks do not work: disassembly of `ClipboardSettingsImpl::LoadRegValues` confirms Windows does not read count or byte limits from the registry.
+4. Auto-deletion hazard in `RestorePinnedItems`: on startup, if `cbdhsvc` sees more than `min(MaxPinnedItemsCount, MaxItemsCount)` folders or any pinned item larger than `MaxItemSizeInBytes` inside `%LOCALAPPDATA%\Microsoft\Windows\Clipboard\Pinned`, it passes them to `ClearDataForItemsAsync` and deletes them from disk.
+
+## How this project solves it
+
+- Proxy `ServiceDll`: `HKLM\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters\ServiceDll` points to `cbdhsvc_mod.dll`. Windows' per-user clipboard service (`svchost.exe -k ClipboardSvcGroup -p`) loads our small 64-bit DLL directly instead of spawning another background application.
+- Runtime signature patching: before forwarding to `ServiceMain` in `C:\Windows\System32\cbdhsvc.dll`, `cbdhsvc_mod.dll` locates the `ClipboardSettingsImpl` constructor and all five limit getters in `.text` by byte signature and patches them in RAM. The `Win + V` UI (`TextInputHost.exe`) reads its limits over WinRT from `cbdhsvc`, so the UI updates automatically.
+- Vault backup and recovery: before `cbdhsvc.dll` starts, `cbdhsvc_mod.dll` restores any missing items from `%LOCALAPPDATA%\ClipboardVault\Pinned` back into `%LOCALAPPDATA%\Microsoft\Windows\Clipboard\Pinned` with original NTFS creation timestamps preserved so pinned sort order stays intact. While running patched, a filesystem watcher backs up newly pinned items and moves intentionally unpinned items to `%LOCALAPPDATA%\ClipboardVault\UnpinnedArchive` (up to 50 recent items by default). If patching ever fails on a future Windows build, Vault deletion mirroring is disabled so backups stay read-only.
+- Update self-heal: a lightweight one-shot scheduled task (`Win11ClipboardExpand-SelfHeal`) runs `cbdhsvc_ctl.exe self-heal` at logon and startup. If a major Windows Feature Update resets `ServiceDll` back to `System32\cbdhsvc.dll`, `self-heal` restores the key and restarts `cbdhsvc`, recovering pinned items from Vault. Otherwise it exits immediately.
+- Zero hardcoded usernames: all user paths resolve dynamically via `%LOCALAPPDATA%` (`LOCALAPPDATA` environment variable with `SHGetFolderPathW` fallback).
+
+## Default limits
+
+| Setting | Stock Windows 11 | Project default | Constant in `src/config.h` |
+| :--- | :--- | :--- | :--- |
+| Max pinned items | `25` | `500` | `DEFAULT_MAX_PINNED_ITEMS` |
+| Max unpinned history items | `25` | `500` | `DEFAULT_MAX_HISTORY_ITEMS` |
+| Max single item size | `4 MiB` | `128 MiB` | `DEFAULT_MAX_ITEM_SIZE_MB` |
+| Max disk persisted item size | `10 MiB` | `256 MiB` | `DEFAULT_MAX_DISK_ITEM_SIZE_MB` |
+| Max unpinned buffer size | `5 MiB` | `512 MiB` | `DEFAULT_MAX_TOTAL_SIZE_MB` |
+| Keep unpinned across reboots | `0` (clear) | `0` (clear) | `DEFAULT_PERSIST_UNPINNED_HISTORY` |
+| Archive intentionally unpinned items | off | on (last 50) | `DEFAULT_ARCHIVE_UNPINNED`, `DEFAULT_MAX_ARCHIVE_ITEMS` |
+
+## Customizing constants before building
+
+Edit the `#define` values in `src/config.h`, or pass overrides directly to `build.ps1`:
+
+```powershell
+.\build.ps1 -MaxPinnedItems 1000 -MaxHistoryItems 1000 -MaxItemSizeMB 256
+```
+
+Available flags in `build.ps1`:
+- `-MaxPinnedItems <int>`
+- `-MaxHistoryItems <int>`
+- `-MaxItemSizeMB <int>`
+- `-MaxDiskItemSizeMB <int>`
+- `-MaxTotalSizeMB <int>`
+- `-PersistUnpinned` (sets `DEFAULT_PERSIST_UNPINNED_HISTORY=1` so unpinned history survives reboots)
+- `-DisableUnpinnedArchive`
+- `-MaxArchiveItems <int>`
+- `-NoRegistryOverrides` (ignores `HKCU\Software\Microsoft\Clipboard\Mod*` overrides and locks strictly to compiled constants)
+
+If `ALLOW_REGISTRY_OVERRIDES` is `1` (default), you can also adjust limits without recompiling under `HKCU\Software\Microsoft\Clipboard`: `ModMaxPinnedItems`, `ModMaxHistoryItems`, `ModMaxItemSizeMB`, `ModMaxDiskItemSizeMB`, `ModMaxTotalSizeMB`, `ModPersistUnpinnedHistory`, `ModArchiveUnpinned`, `ModMaxArchiveItems`, and `ModVaultSubpath` (`DWORD` values except `ModVaultSubpath`, which is `REG_SZ`), then run `cbdhsvc_ctl.exe restart-service`.
+
+## Build and install
+
+Requirements: Windows 11 x64, Administrator PowerShell for installation. If the Zig compiler (`zig.zig`) is not installed, `build.ps1` installs it via `winget`.
+
+```powershell
+# Build dist\cbdhsvc_mod.dll and dist\cbdhsvc_ctl.exe
+.\build.ps1
+
+# Install in an elevated (Administrator) PowerShell terminal
+.\install.ps1
+```
+
+## Management commands (`cbdhsvc_ctl.exe`)
+
+After installation, `cbdhsvc_ctl.exe` is in `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`:
+
+```powershell
+cbdhsvc_ctl.exe status           # Inspect active limits in RAM and Vault counts
+cbdhsvc_ctl.exe vault-backup     # Copy System Pinned items to Vault manually
+cbdhsvc_ctl.exe vault-restore    # Restore missing Vault items to System Pinned
+cbdhsvc_ctl.exe live-patch       # Patch running cbdhsvc in RAM without restart
+cbdhsvc_ctl.exe restart-service  # Stop service, restore Vault, start service
+```
+
+## Uninstall
+
+Run in an Administrator PowerShell terminal:
+
+```powershell
+.\uninstall.ps1
+```
+
+This restores the original `ServiceDll` registry value, removes the scheduled task, deletes `%ProgramFiles%\Win11ClipboardExpand`, and restarts `cbdhsvc`. Your Vault backup at `%LOCALAPPDATA%\ClipboardVault` is kept intact unless you pass `-PurgeVault`.
