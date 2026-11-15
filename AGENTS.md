@@ -42,34 +42,36 @@ Verified against `C:\Windows\System32\cbdhsvc.dll` (`10.0.26100.8117`, Windows 1
   - Phone Link (`CrossDeviceService.exe`, window class `CDEHClipboardListenerModule`) listens on its own `~201-205 ms` timer, holding `OpenClipboard` for `0.419-0.513 ms` on `400x300` bitmaps vs `6.329-6.351 ms` on full-screen `2559x1439` `CF_DIB` (~14 MiB).
   - Neither `cbdhsvc.dll` nor `Windows.ApplicationModel.DataTransfer.dll` imports `OpenClipboard` directly; `ole32.dll` (`ClipboardOpenClipboard` at `0x8348`, calling `USER32.dll!OpenClipboard` via IAT) does only one `Sleep(0)` before returning `0x800401d0` (`CLIPBRD_E_CANT_OPEN`).
   - `cbdhsvc.dll` (`0x030b1d` -> `0x02cdc8..0x02ce18`) tries to retry `0x800401d0` three times (`10 ms` each), but `WAMDT!CClipboardStatics::GetContent` (`0x06c190`) catches `0x800401d0` first and converts it into `S_OK` + an empty `DataPackageView` (`vecSize=0`), causing `cbdhsvc.dll` (`0x030c84`) to record `ClipboardCleared` and discard the capture.
-  - `cbdhsvc_mod.dll` fixes this inside the existing service host by pinning `ole32.dll` and hooking `USER32.dll!OpenClipboard` in `ole32.dll`'s IAT (`Hook_OpenClipboard`), retrying with stepped backoff (`2..20 ms` up to `g_cfg.openClipboardRetryMs`, default `DEFAULT_OPEN_CLIPBOARD_RETRY_MS=1000`), capping waits when `GetOpenClipboardWindow() == NULL`, aborting immediately on same-thread ownership or `g_hStopEvent`, and restoring the IAT slot cleanly on unload.
+  - `cbdhsvc_mod.dll` fixes this inside the existing service host by pinning `ole32.dll` and hooking `USER32.dll!OpenClipboard` in `ole32.dll`'s IAT (`Hook_OpenClipboard`), retrying with stepped backoff (`2..20 ms` up to `g_cfg.openClipboardRetryMs`, default `DEFAULT_OPEN_CLIPBOARD_RETRY_MS=1000`), capping waits at `min(openClipboardRetryMs, 15) ms` when `GetOpenClipboardWindow() == NULL`, aborting immediately on same-thread ownership, unexpected errors (`!= ERROR_ACCESS_DENIED && != ERROR_BUSY && != 0`), or service stop (`g_stopping` / `g_hStopEvent`), and restoring the IAT slot cleanly on explicit `FreeLibrary`.
 - Data loss trap in `RestorePinnedItems` (`0x057520`):
   - On service initialization, `cbdhsvc.dll` reads the container index `%LOCALAPPDATA%\Microsoft\Windows\Clipboard\Pinned\{CONTAINER_GUID}\metadata.json` (`{"items":{"{ITEM_GUID}":{"timestamp":"...","source":"Local"},...}}`) alongside each `{ITEM_GUID}` subfolder.
   - Any item beyond `min(MaxPinnedItemsCount, MaxItemsCount)` or larger than `MaxItemSizeInBytes` is passed to `ClearDataForItemsAsync`, which deletes both the `{ITEM_GUID}` subfolder and its entry inside container-level `metadata.json`. Therefore, Vault must synchronize and merge container-level `metadata.json` in addition to `{ITEM_GUID}` directories.
 
 ## Repository layout
 
-- `src/config.h`, `src/config.c`: Compile-time defaults, universal `%LOCALAPPDATA%` resolution, optional `HKCU\Software\Microsoft\Clipboard\Mod*` overrides, rotating log (`%LOCALAPPDATA%\ClipboardVault\service.log`, max 64 KiB).
+- `src/config.h`, `src/config.c`: Compile-time defaults, universal `%LOCALAPPDATA%` resolution, optional `HKCU\Software\Microsoft\Clipboard\Mod*` overrides, safety clamps (`maxPinnedItems`/`maxHistoryItems` `1..100000`, `maxItemSizeBytes` `4..2048 MiB`, `maxDiskItemSizeBytes` `maxItem..4096 MiB`, `maxTotalSizeBytes` `maxItem..8192 MiB`, `openClipboardRetryMs` `0..10000`), and rotating log (`%LOCALAPPDATA%\ClipboardVault\service.log`, max 64 KiB).
 - `src/patcher.h`, `src/patcher.c`: Signature scanner on `.text` (supporting disk file inspection and live in-process/remote patching) plus byte-level slot-capacity verification before writing.
 - `src/vault.h`, `src/vault.c`: Recursive timestamp-preserving copy, pre-start restore (`Vault_RestoreBeforeServiceStart`), and active unpin archiving (`Vault_SyncActiveSession`).
 - `src/cbdhsvc_mod.c`, `src/cbdhsvc_mod.def`: Proxy `ServiceDll`. Pre-restores Vault and patches `System32\cbdhsvc.dll` inside `InitOnceExecuteOnce` before `ServiceMain`, hooks `SetServiceStatus` IAT for watcher lifecycle and `ole32.dll!OpenClipboard` IAT (`Hook_OpenClipboard`) for clipboard-contention retries.
 - `src/cbdhsvc_ctl.c`: CLI tool (`status`, `vault-backup`, `vault-restore`, `live-patch`, `restart-service`, `self-heal`).
-- `build.ps1`, `install.ps1`, `uninstall.ps1`: Build (Zig C11 toolchain), deployment to `%ProgramFiles%\Win11ClipboardExpand`, `Win11ClipboardExpand-SelfHeal` scheduled task registration, and clean rollback.
+- `build.ps1`, `install.ps1`, `uninstall.ps1`: Build (`zig cc` C11 toolchain; `cbdhsvc_mod.dll` links `kernel32`, `user32`, `advapi32`, `shell32`), deployment to `%ProgramFiles%\Win11ClipboardExpand`, `Win11ClipboardExpand-SelfHeal` scheduled task registration, and clean rollback.
 
 ## Strict safety rules when editing
 
 1. Never execute `Vault_SyncActiveSession` (which mirrors deletions to `UnpinnedArchive`) unless `g_patchReport.allCoreSucceeded` is `true`. If a future Windows update breaks a signature match, Vault must remain strictly read-only so unpatched `cbdhsvc.dll` pruning cannot wipe the backup.
 2. When writing to `%LOCALAPPDATA%\Microsoft\Windows\Clipboard\Pinned\{CONTAINER_GUID}`, preserve directory `CreationTime` / `LastWriteTime` after copying files inside (`SetFileTime` with `FILE_FLAG_BACKUP_SEMANTICS`), and never leave `.tmp` folders inside `System Pinned`.
 3. Never spawn threads, acquire locks that other threads need, or call `LoadLibrary` inside `DllMain`. Use `InitOnceExecuteOnce` in `ServiceMain` / `SvchostPushServiceGlobals` and the `SetServiceStatus` IAT hook outside Loader Lock.
-4. Keep `self-heal` aware of token context: when run by Task Scheduler as `NT AUTHORITY\SYSTEM`, `LOCALAPPDATA` points to `systemprofile`, so `SYSTEM` self-heal must only repair `HKLM\...\ServiceDll` and restart `cbdhsvc_*` (letting `cbdhsvc_mod.dll` restore the user's Vault inside the user session token).
-5. Always verify both `build.ps1` (`-Wall -Wextra -Werror`) and `cbdhsvc_ctl.exe status` after modifying C code.
+4. Keep `Hook_OpenClipboard` deadlock-safe and shutdown-safe: abort immediately when `GetWindowThreadProcessId(GetOpenClipboardWindow(), ...)` equals the calling thread, respect `g_stopping` / `g_hStopEvent`, and never hold a lock across `WaitForSingleObject` / `Sleep`.
+5. Keep `self-heal` aware of token context: when run by Task Scheduler as `NT AUTHORITY\SYSTEM`, `LOCALAPPDATA` points to `systemprofile`, so `SYSTEM` self-heal must only repair `HKLM\...\ServiceDll` and restart `cbdhsvc_*` (letting `cbdhsvc_mod.dll` restore the user's Vault inside the user session token).
+6. Synchronize documentation on every change: whenever source code, compile-time constants, `build.ps1` / `install.ps1` / `uninstall.ps1` flags, `HKCU` registry overrides, CLI commands, or reverse-engineered behavior change, review and update `README.md`, `docs/README.bg.md`, and `AGENTS.md` before finishing so all three stay accurate and aligned.
+7. Always verify both `build.ps1` (`-Wall -Wextra -Werror`) and `cbdhsvc_ctl.exe status` after modifying C code.
 
 ## Verification workflow
 
 1. Build cleanly: `.\build.ps1`
-2. Verify DLL dependencies: confirm `dist\cbdhsvc_mod.dll` imports only standard Windows system DLLs (never compiler runtime DLLs like `libwinpthread-1.dll` or `libgcc`).
-3. Install & verify status: run elevated `.\install.ps1` and check `cbdhsvc_ctl.exe status` reports `PATCHED` for all 5 targets and `Proxy DLL Loaded : YES`.
+2. Verify DLL dependencies: confirm `dist\cbdhsvc_mod.dll` imports only standard Windows system DLLs (`KERNEL32.dll`, `USER32.dll`, `ADVAPI32.dll`, `SHELL32.dll`, and Windows UCRT API sets `api-ms-win-crt-*`), never external compiler runtime DLLs (`libwinpthread-1.dll`, `libgcc`).
+3. Install & verify status: run elevated `.\install.ps1` and check `cbdhsvc_ctl.exe status` reports `Live Constructor : PATCHED`, `PATCHED` for all 5 limit getters, `OpenClipboard Retry : <n> ms`, and `Proxy DLL Loaded : YES (cbdhsvc_mod.dll)`. Also confirm `%LOCALAPPDATA%\ClipboardVault\service.log` records `IAT hooks: setServiceStatus=1 openClipboard=1`.
 4. Functional verification:
-   - Place an uncompressed `2560 x 1440` 32-bit DIB (~14.06 MiB) on the clipboard and verify it persists in Clipboard History (`Windows.ApplicationModel.DataTransfer.Clipboard.GetHistoryItemsAsync()`).
+   - Place an uncompressed full-screen 32-bit DIB (`>= 2560 x 1440`, ~14.06 MiB) and a flushed WinRT `DataPackage` bitmap on the clipboard and verify they persist in Clipboard History (`Windows.ApplicationModel.DataTransfer.Clipboard.GetHistoryItemsAsync()`) even while Phone Link (`CrossDeviceService.exe`) is running.
    - Pin item #26+ via `Win + V` or WinRT internal `PinHistoryItemAsync` and verify pinning succeeds beyond the stock 25-item cap.
    - Restart `cbdhsvc_*` (`cbdhsvc_ctl.exe restart-service`) and confirm all >25 items and >4 MiB pinned items remain intact.

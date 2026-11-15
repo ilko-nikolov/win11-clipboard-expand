@@ -34,6 +34,7 @@ Two size/count caps are compiled directly into `ClipboardSettingsImpl` inside `C
 | Keep unpinned across reboots | `0` (clear) | `0` (clear) | `DEFAULT_PERSIST_UNPINNED_HISTORY` |
 | Archive intentionally unpinned items | off | on (last 50) | `DEFAULT_ARCHIVE_UNPINNED`, `DEFAULT_MAX_ARCHIVE_ITEMS` |
 | `OpenClipboard` contention retry | one `Sleep(0)` | `1000 ms` | `DEFAULT_OPEN_CLIPBOARD_RETRY_MS` |
+| Protected pinned Vault path | none | `ClipboardVault\Pinned` under `%LOCALAPPDATA%` | `DEFAULT_VAULT_SUBPATH` |
 
 ## Customizing constants before building
 
@@ -65,20 +66,21 @@ Requirements: Windows 11 x64, Administrator PowerShell for installation. If the 
 # Build dist\cbdhsvc_mod.dll and dist\cbdhsvc_ctl.exe
 .\build.ps1
 
-# Install in an elevated (Administrator) PowerShell terminal
+# Install in an elevated (Administrator) PowerShell terminal (supports -Rebuild and -InstallDir)
 .\install.ps1
 ```
 
 ## Management commands (`cbdhsvc_ctl.exe`)
 
-After installation, `cbdhsvc_ctl.exe` is in `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`:
+After installation, `cbdhsvc_ctl.exe` is in `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`, and runtime diagnostics are logged to `%LOCALAPPDATA%\ClipboardVault\service.log` (rotating at `64 KiB`):
 
 ```powershell
-cbdhsvc_ctl.exe status           # Inspect active limits in RAM and Vault counts
+cbdhsvc_ctl.exe status           # Inspect ServiceDll, live RAM limits, OpenClipboard retry, and Vault
 cbdhsvc_ctl.exe vault-backup     # Copy System Pinned items to Vault manually
 cbdhsvc_ctl.exe vault-restore    # Restore missing Vault items to System Pinned
 cbdhsvc_ctl.exe live-patch       # Patch running cbdhsvc in RAM without restart
 cbdhsvc_ctl.exe restart-service  # Stop service, restore Vault, start service
+cbdhsvc_ctl.exe self-heal        # Verify/repair ServiceDll registration after Windows Updates
 ```
 
 ## Uninstall
