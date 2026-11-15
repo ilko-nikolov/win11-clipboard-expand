@@ -259,6 +259,7 @@ static int CmdStatus(const UnlockerConfig *cfg) {
                     printf("ForceDiskPersist    : %s (%s)\n",
                         live.forceDiskValue ? "ON" : "OFF (clear unpinned on reboot)",
                         StateStr(live.forceDiskState));
+                    printf("OpenClipboard Retry : %u ms\n", cfg->openClipboardRetryMs);
                 } else {
                     wprintf(L"Live Inspection     : Failed to inspect remote memory.\n");
                 }

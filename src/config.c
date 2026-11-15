@@ -138,6 +138,7 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
     cfg->persistUnpinnedHistory = (DEFAULT_PERSIST_UNPINNED_HISTORY != 0);
     cfg->archiveUnpinned        = (DEFAULT_ARCHIVE_UNPINNED != 0);
     cfg->maxArchiveItems        = DEFAULT_MAX_ARCHIVE_ITEMS;
+    cfg->openClipboardRetryMs   = DEFAULT_OPEN_CLIPBOARD_RETRY_MS;
 
     WCHAR vaultSubpath[MAX_UNLOCKER_PATH];
     _snwprintf(vaultSubpath, MAX_UNLOCKER_PATH, L"%ls", DEFAULT_VAULT_SUBPATH);
@@ -170,6 +171,9 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
         if (ReadHkcuDword(hKey, L"ModMaxArchiveItems", &tmp)) {
             cfg->maxArchiveItems = tmp;
         }
+        if (ReadHkcuDword(hKey, L"ModOpenClipboardRetryMs", &tmp)) {
+            cfg->openClipboardRetryMs = tmp;
+        }
         WCHAR customVault[MAX_UNLOCKER_PATH];
         if (ReadHkcuString(hKey, L"ModVaultSubpath", customVault, MAX_UNLOCKER_PATH)) {
             if (wcsstr(customVault, L"..") == NULL) {
@@ -186,6 +190,7 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
     cfg->maxItemSizeBytes     = ClampU64(cfg->maxItemSizeBytes, 4ULL * 1024ULL * 1024ULL, 2048ULL * 1024ULL * 1024ULL);
     cfg->maxDiskItemSizeBytes = ClampU64(cfg->maxDiskItemSizeBytes, cfg->maxItemSizeBytes, 4096ULL * 1024ULL * 1024ULL);
     cfg->maxTotalSizeBytes    = ClampU64(cfg->maxTotalSizeBytes, cfg->maxItemSizeBytes, 8192ULL * 1024ULL * 1024ULL);
+    cfg->openClipboardRetryMs = ClampU32(cfg->openClipboardRetryMs, 0U, 10000U);
 
     if (!ResolveLocalAppDataW(cfg->localAppDataDir, MAX_UNLOCKER_PATH)) {
         return;

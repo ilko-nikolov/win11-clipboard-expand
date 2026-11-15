@@ -8,6 +8,7 @@ param(
     [switch]$PersistUnpinned,
     [switch]$DisableUnpinnedArchive,
     [int]$MaxArchiveItems = -1,
+    [int]$OpenRetryMs = -1,
     [switch]$NoRegistryOverrides
 )
 
@@ -52,6 +53,7 @@ if ($MaxTotalSizeMB -gt 0)     { $defines += "-DDEFAULT_MAX_TOTAL_SIZE_MB=$($Max
 if ($PersistUnpinned)          { $defines += "-DDEFAULT_PERSIST_UNPINNED_HISTORY=1" }
 if ($DisableUnpinnedArchive)   { $defines += "-DDEFAULT_ARCHIVE_UNPINNED=0" }
 if ($MaxArchiveItems -ge 0)    { $defines += "-DDEFAULT_MAX_ARCHIVE_ITEMS=$($MaxArchiveItems)U" }
+if ($OpenRetryMs -ge 0)        { $defines += "-DDEFAULT_OPEN_CLIPBOARD_RETRY_MS=$($OpenRetryMs)U" }
 if ($NoRegistryOverrides)      { $defines += "-DALLOW_REGISTRY_OVERRIDES=0" }
 
 $commonFlags = @(
@@ -77,7 +79,7 @@ $modArgs = @("cc") + $commonFlags + @(
     (Join-Path $SrcDir "cbdhsvc_mod.c"),
     (Join-Path $SrcDir "cbdhsvc_mod.def"),
     "-o", $modOut,
-    "-lkernel32", "-ladvapi32", "-lshell32"
+    "-lkernel32", "-luser32", "-ladvapi32", "-lshell32"
 )
 & $zig @modArgs
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile cbdhsvc_mod.dll" }

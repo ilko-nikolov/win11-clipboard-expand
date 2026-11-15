@@ -59,6 +59,11 @@
 #define DEFAULT_VAULT_SUBPATH L"ClipboardVault\\Pinned"
 #endif
 
+// Max total wait (ms) retrying OpenClipboard inside ole32 when another listener holds the clipboard (0 = disabled)
+#ifndef DEFAULT_OPEN_CLIPBOARD_RETRY_MS
+#define DEFAULT_OPEN_CLIPBOARD_RETRY_MS 1000U
+#endif
+
 // Allow runtime overrides under HKCU\Software\Microsoft\Clipboard\Mod* (1 = yes, 0 = compile-time only)
 #ifndef ALLOW_REGISTRY_OVERRIDES
 #define ALLOW_REGISTRY_OVERRIDES 1
@@ -79,6 +84,7 @@ typedef struct UnlockerConfig {
     bool     persistUnpinnedHistory;
     bool     archiveUnpinned;
     uint32_t maxArchiveItems;
+    uint32_t openClipboardRetryMs;
     WCHAR    localAppDataDir[MAX_UNLOCKER_PATH];
     WCHAR    systemPinnedDir[MAX_UNLOCKER_PATH];
     WCHAR    vaultRootDir[MAX_UNLOCKER_PATH];
