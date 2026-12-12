@@ -151,7 +151,7 @@ jobs:
           $template = @'
           ## Win11 Clipboard Expand __TAG__ (Windows 11 x64)
 
-          **Direct download:** [__ZIP_NAME__](https://github.com/__REPO__/releases/download/__TAG__/__ZIP_NAME__) (download this file, not GitHub's automatic "Source code" archives below).
+          **Direct download:** [__ZIP_NAME__](https://github.com/__REPO__/releases/download/__TAG__/__ZIP_NAME__)
 
           Prebuilt binaries compiled directly from this repository on GitHub Actions (`windows-latest`, Zig `0.17.1`, zero external runtime DLLs). No compiler installation required.
 
