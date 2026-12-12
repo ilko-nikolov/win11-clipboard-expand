@@ -61,7 +61,7 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
     if ($cleanVer -notmatch '^[0-9A-Za-z._-]+$') {
         throw "Invalid -Version value '$Version'."
     }
-    $defines += "-DAPP_VERSION=\`"$cleanVer\`""
+    $defines += "-DAPP_VERSION_RAW=$cleanVer"
 }
 
 $commonFlags = @(

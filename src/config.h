@@ -8,7 +8,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#ifndef APP_VERSION
+#define APP_STR_HELPER(x) #x
+#define APP_STR(x) APP_STR_HELPER(x)
+#ifdef APP_VERSION_RAW
+#define APP_VERSION APP_STR(APP_VERSION_RAW)
+#elif !defined(APP_VERSION)
 #define APP_VERSION "1.1.0"
 #endif
 

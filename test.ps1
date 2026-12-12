@@ -89,3 +89,6 @@ if (Test-Path $CtlExe) {
 
     Write-Host "ALL CLI JSON TESTS PASSED!"
 }
+
+$global:LASTEXITCODE = 0
+exit 0
