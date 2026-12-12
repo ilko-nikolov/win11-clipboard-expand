@@ -39,19 +39,19 @@ On top of that, `Win + V` hard-caps pinned items at 25, and stock Windows automa
 - If a future Windows build changes internal signatures and patching cannot apply cleanly, Vault switches to read-only mode so stock Windows cannot wipe your backup.
 - Everything installs to `C:\Program Files\Win11ClipboardExpand` and rolls back cleanly with `uninstall.ps1`.
 
-## Quick start
+## Install
 
-Requirements: Windows 11 (x64) and an Administrator PowerShell prompt for installation.
+Requires Windows 11 (x64).
 
-### Option 1: Install from GitHub Releases (recommended, no compiler needed)
-
-1. Download the latest `win11-clipboard-expand-v*-win-x64.zip` from [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) and extract it.
-2. Double-click `install.bat` and accept the Administrator prompt (or for PowerShell / AI-agent installs, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` in an Administrator terminal).
+1. Download the latest `.zip` from [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) and unzip it.
+2. Double-click `install.bat` and click `Yes` when Windows asks for administrator permission.
+3. Done. Press `Win + V` as usual.
 
 > [!NOTE]
-> Windows SmartScreen notice: prebuilt release binaries are compiled automatically on GitHub Actions from this repository, but they are not signed with a paid Authenticode certificate. If you download the `.zip` via a web browser, Windows SmartScreen may show an "Unknown publisher" warning (click `More info` -> `Run anyway`). Every release includes `SHA256SUMS.txt` and a GitHub Build Provenance Attestation (`gh attestation verify <zip> --repo ilko-nikolov/win11-clipboard-expand`). Downloading via PowerShell (`Invoke-WebRequest`) or building from source below avoids browser Mark-of-the-Web prompts.
+> Windows SmartScreen may show an "Unknown publisher" warning because this free open-source tool does not have a paid publisher certificate. Click `More info` -> `Run anyway` to continue. Every release is built automatically on GitHub Actions with `SHA256SUMS.txt` and build provenance verification.
 
-### Option 2: Build from source
+<details>
+<summary>Build from source or run tests (developers)</summary>
 
 If Zig is not installed, `build.ps1` installs it automatically via `winget`.
 
@@ -61,19 +61,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 # 2. Install and restart the clipboard service (Administrator PowerShell)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
 
-After installation, `C:\Program Files\Win11ClipboardExpand` is added to system `PATH` (pass `-NoPath` to `install.ps1` to skip). Verify everything is active from any new terminal:
-
-```powershell
-cbdhsvc_ctl status
-```
-
-Optional unit and CLI tests (verifies signature scanning on your installed `cbdhsvc.dll`, patching round-trips, Vault integrity, mass-deletion guard, and JSON CLI contracts without touching your live service):
-
-```powershell
+# Optional: run unit and CLI JSON contract tests (does not touch your live service)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 ```
+
+`install.ps1` adds `C:\Program Files\Win11ClipboardExpand` to system `PATH` (pass `-NoPath` to skip), so you can run `cbdhsvc_ctl status` from any new terminal.
+
+</details>
 
 ## For AI agents
 

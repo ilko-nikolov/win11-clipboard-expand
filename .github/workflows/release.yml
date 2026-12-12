@@ -151,27 +151,44 @@ jobs:
           $template = @'
           ## Win11 Clipboard Expand __TAG__ (Windows 11 x64)
 
-          **Direct download:** [__ZIP_NAME__](https://github.com/__REPO__/releases/download/__TAG__/__ZIP_NAME__)
+          Download: [__ZIP_NAME__](https://github.com/__REPO__/releases/download/__TAG__/__ZIP_NAME__)
 
-          Prebuilt binaries compiled directly from this repository on GitHub Actions (`windows-latest`, Zig `0.17.1`, zero external runtime DLLs). No compiler installation required.
+          ### How to install
 
-          ### Quick install
+          1. Download and unzip `__ZIP_NAME__`.
+          2. Double-click `install.bat` and click `Yes` when Windows asks for administrator permission.
+          3. Done. Press `Win + V` as usual.
 
-          1. Download and extract `__ZIP_NAME__`.
-          2. Double-click `install.bat` and accept the Administrator prompt (or run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` in an Administrator PowerShell for non-interactive/AI-agent installs).
-          3. Press `Win + V` (or check status anytime with `cbdhsvc_ctl status`).
-
-          To uninstall later, double-click `uninstall.bat` (or run `uninstall.ps1`).
+          To uninstall anytime, double-click `uninstall.bat`.
 
           > [!NOTE]
-          > Windows SmartScreen notice: these binaries are open-source and are not signed with a paid Authenticode certificate. If you download the archive through a web browser, Windows SmartScreen may show an "Unknown publisher" warning (click `More info` -> `Run anyway`). Downloading via PowerShell (`Invoke-WebRequest`) or building locally from source (`.\build.ps1`) avoids Mark-of-the-Web prompts. You can verify the files against `SHA256SUMS.txt` below or via GitHub Build Provenance Attestation:
-          > `gh attestation verify __ZIP_NAME__ --repo __REPO__`
+          > Windows SmartScreen may show an "Unknown publisher" warning because this free open-source tool does not have a paid publisher certificate. Click `More info` -> `Run anyway` to continue.
 
-          ### SHA-256 checksums
+          <details>
+          <summary>Verification, checksums, and PowerShell / AI-agent install</summary>
+
+          Built automatically on GitHub Actions (`windows-latest`, Zig `0.17.1`, zero external runtime DLLs).
+
+          Non-interactive / AI-agent install (Administrator PowerShell):
+
+          ```powershell
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          cbdhsvc_ctl status --json
+          ```
+
+          Verify GitHub build provenance attestation:
+
+          ```powershell
+          gh attestation verify __ZIP_NAME__ --repo __REPO__
+          ```
+
+          SHA-256 checksums:
 
           ```text
           __SUMS__
           ```
+
+          </details>
           '@
           $notes = $template.
             Replace('__TAG__', $tag).

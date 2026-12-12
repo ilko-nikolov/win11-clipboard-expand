@@ -39,19 +39,19 @@
 - Ако бъдещ ъпдейт на Windows промени вътрешните сигнатури и пачът не успее, Vault автоматично минава в режим само за четене, за да не може стандартният Windows да ти изтрие резервното копие.
 - Всичко се инсталира в `C:\Program Files\Win11ClipboardExpand` и се маха чисто с `uninstall.ps1`.
 
-## Бърз старт
+## Инсталация
 
-Изисквания: Windows 11 (x64) и PowerShell като Администратор за инсталацията.
+Изисква Windows 11 (x64).
 
-### Вариант 1: Инсталация от GitHub Releases (препоръчителен, без компилатор)
-
-1. Свали последния `win11-clipboard-expand-v*-win-x64.zip` от [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) и го разархивирай.
-2. Цъкни два пъти върху `install.bat` и потвърди заявката за Администраторски права (или за неинтерактивна/агентска инсталация изпълни `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` в PowerShell като Администратор).
+1. Свали последния `.zip` от [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) и го разархивирай.
+2. Цъкни два пъти върху `install.bat` и натисни `Yes`, когато Windows поиска администраторски права.
+3. Готово. Ползвай `Win + V` както обикновено.
 
 > [!NOTE]
-> Бележка за Windows SmartScreen: готовите файлове в Releases се компилират автоматично в GitHub Actions директно от това репо, но нямат платен Authenticode сертификат. При сваляне на `.zip` архива през браузър Windows SmartScreen може да покаже предупреждение за "Unknown publisher" (натисни `More info` -> `Run anyway`). Всеки Release включва `SHA256SUMS.txt` и GitHub Build Provenance Attestation (`gh attestation verify <zip> --repo ilko-nikolov/win11-clipboard-expand`). Свалянето през PowerShell (`Invoke-WebRequest`) или локалната компилация от сорс кода по-долу избягват Mark-of-the-Web предупрежденията.
+> Windows SmartScreen може да покаже предупреждение "Unknown publisher", защото този безплатен open-source инструмент няма платен сертификат. Натисни `More info` -> `Run anyway`, за да продължиш. Всеки Release се компилира автоматично в GitHub Actions с `SHA256SUMS.txt` и build provenance проверка.
 
-### Вариант 2: Компилация от сорс кода
+<details>
+<summary>Компилация от сорс кода и тестове (за разработчици)</summary>
 
 Ако нямаш инсталиран Zig, `build.ps1` го инсталира автоматично през `winget`.
 
@@ -61,19 +61,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 # 2. Инсталация и рестарт на клипборд услугата (PowerShell като Администратор)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
 
-След инсталацията `C:\Program Files\Win11ClipboardExpand` се добавя в системния `PATH` (подай `-NoPath` на `install.ps1`, ако не искаш това). Провери статуса от всеки нов терминал:
-
-```powershell
-cbdhsvc_ctl status
-```
-
-По желание можеш да пуснеш unit и CLI тестовете (проверяват сканирането върху твоя `cbdhsvc.dll`, пачването, Vault защитата, архива и JSON изхода, без да пипат работещата услуга):
-
-```powershell
+# По желание: unit и CLI JSON тестове (не пипат работещата услуга)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 ```
+
+`install.ps1` добавя `C:\Program Files\Win11ClipboardExpand` в системния `PATH` (подай `-NoPath`, за да пропуснеш), така че можеш да пускаш `cbdhsvc_ctl status` от всеки нов терминал.
+
+</details>
 
 ## За ИИ агенти
 
