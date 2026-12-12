@@ -46,11 +46,7 @@
 ### Вариант 1: Инсталация от GitHub Releases (препоръчителен, без компилатор)
 
 1. Свали последния `win11-clipboard-expand-v*-win-x64.zip` от [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) и го разархивирай.
-2. Отвори PowerShell като Администратор в разархивираната папка и изпълни:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
+2. Цъкни два пъти върху `install.bat` и потвърди заявката за Администраторски права (или за неинтерактивна/агентска инсталация изпълни `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` в PowerShell като Администратор).
 
 > [!NOTE]
 > Бележка за Windows SmartScreen: готовите файлове в Releases се компилират автоматично в GitHub Actions директно от това репо, но нямат платен Authenticode сертификат. При сваляне на `.zip` архива през браузър Windows SmartScreen може да покаже предупреждение за "Unknown publisher" (натисни `More info` -> `Run anyway`). Всеки Release включва `SHA256SUMS.txt` и GitHub Build Provenance Attestation (`gh attestation verify <zip> --repo ilko-nikolov/win11-clipboard-expand`). Свалянето през PowerShell (`Invoke-WebRequest`) или локалната компилация от сорс кода по-долу избягват Mark-of-the-Web предупрежденията.
@@ -85,14 +81,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 
 - Всяка команда на `cbdhsvc_ctl.exe` поддържа `--json` за структуриран изход (включително флаг `adminRequired` при липса на права), както и `--help` и `--version`.
 - Настройките се четат и променят директно с `cbdhsvc_ctl config get --json`, `cbdhsvc_ctl config set <key> <value> --json` и `cbdhsvc_ctl config reset [<key>|all] --json`.
-- В [skills/win11-clipboard-expand/SKILL.md](../skills/win11-clipboard-expand/SKILL.md) (и във всеки Release архив) има готов Agent Skill с инструкции за автоматично сваляне, SHA-256 проверка, конфигурация и диагностика.
+- В [skills/win11-clipboard-expand/SKILL.md](../skills/win11-clipboard-expand/SKILL.md) (и като `SKILL.md` във всеки Release архив) има готов Agent Skill с инструкции за автоматично сваляне, SHA-256 проверка, конфигурация и диагностика.
 
 ## Деинсталация
 
-Стартирай в PowerShell като Администратор:
+Цъкни два пъти върху `uninstall.bat` (или стартирай в PowerShell като Администратор):
 
 ```powershell
-.\uninstall.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
 Скриптът връща оригиналния `ServiceDll` в регистъра, маха планираната задача, изтрива `%ProgramFiles%\Win11ClipboardExpand` и рестартира `cbdhsvc`. Резервното копие в `%LOCALAPPDATA%\ClipboardVault` се запазва, освен ако не подадеш `-PurgeVault`.

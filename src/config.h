@@ -13,7 +13,7 @@
 #ifdef APP_VERSION_RAW
 #define APP_VERSION APP_STR(APP_VERSION_RAW)
 #elif !defined(APP_VERSION)
-#define APP_VERSION "1.1.0"
+#define APP_VERSION "1.1.1"
 #endif
 
 // ============================================================================

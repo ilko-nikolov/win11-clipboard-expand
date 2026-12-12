@@ -131,7 +131,7 @@ Apply config changes:
 
 ## Uninstall
 
-Run in an Administrator PowerShell prompt from the extracted release folder or repo root (keeps `%LOCALAPPDATA%\ClipboardVault` unless `-PurgeVault` is passed):
+Run non-interactively in an Administrator PowerShell prompt from the extracted release folder or repo root (avoid `uninstall.bat`, which pauses for keypress; keeps `%LOCALAPPDATA%\ClipboardVault` unless `-PurgeVault` is passed):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1

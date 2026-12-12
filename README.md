@@ -46,11 +46,7 @@ Requirements: Windows 11 (x64) and an Administrator PowerShell prompt for instal
 ### Option 1: Install from GitHub Releases (recommended, no compiler needed)
 
 1. Download the latest `win11-clipboard-expand-v*-win-x64.zip` from [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) and extract it.
-2. Open an Administrator PowerShell prompt in the extracted folder and run:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
+2. Double-click `install.bat` and accept the Administrator prompt (or for PowerShell / AI-agent installs, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` in an Administrator terminal).
 
 > [!NOTE]
 > Windows SmartScreen notice: prebuilt release binaries are compiled automatically on GitHub Actions from this repository, but they are not signed with a paid Authenticode certificate. If you download the `.zip` via a web browser, Windows SmartScreen may show an "Unknown publisher" warning (click `More info` -> `Run anyway`). Every release includes `SHA256SUMS.txt` and a GitHub Build Provenance Attestation (`gh attestation verify <zip> --repo ilko-nikolov/win11-clipboard-expand`). Downloading via PowerShell (`Invoke-WebRequest`) or building from source below avoids browser Mark-of-the-Web prompts.
@@ -85,14 +81,14 @@ This project is designed to be inspected, configured, and maintained cleanly by 
 
 - Every command in `cbdhsvc_ctl.exe` accepts `--json` for structured machine-readable output (including `adminRequired` error hints), plus `--help` and `--version`.
 - Runtime settings can be inspected and modified through `cbdhsvc_ctl config get --json`, `cbdhsvc_ctl config set <key> <value> --json`, and `cbdhsvc_ctl config reset [<key>|all] --json`.
-- A ready-to-use Agent Skill is bundled at [skills/win11-clipboard-expand/SKILL.md](skills/win11-clipboard-expand/SKILL.md) (and included in every Release archive), covering automated download with SHA-256 verification, status checks, limit tuning, archive recovery, and troubleshooting.
+- A ready-to-use Agent Skill is bundled at [skills/win11-clipboard-expand/SKILL.md](skills/win11-clipboard-expand/SKILL.md) (and included as `SKILL.md` in every Release archive), covering automated download with SHA-256 verification, status checks, limit tuning, archive recovery, and troubleshooting.
 
 ## Uninstall
 
-Run in an Administrator PowerShell prompt:
+Double-click `uninstall.bat` (or run in an Administrator PowerShell prompt):
 
 ```powershell
-.\uninstall.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
 This restores the original `ServiceDll` registry value, removes the scheduled task, deletes `%ProgramFiles%\Win11ClipboardExpand`, and restarts `cbdhsvc`. Your backup at `%LOCALAPPDATA%\ClipboardVault` stays untouched unless you pass `-PurgeVault`.

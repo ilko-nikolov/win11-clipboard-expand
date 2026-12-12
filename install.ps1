@@ -14,15 +14,26 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DistDir = Join-Path $Root "dist"
-$SrcModDll = Join-Path $DistDir "cbdhsvc_mod.dll"
-$SrcCtlExe = Join-Path $DistDir "cbdhsvc_ctl.exe"
 $BuildScript = Join-Path $Root "build.ps1"
+
+# Support both flat Release archives (binaries next to install.ps1) and source repo layout (dist\)
+$FlatModDll = Join-Path $Root "cbdhsvc_mod.dll"
+$FlatCtlExe = Join-Path $Root "cbdhsvc_ctl.exe"
+if (-not $Rebuild -and (Test-Path $FlatModDll) -and (Test-Path $FlatCtlExe)) {
+    $SrcModDll = $FlatModDll
+    $SrcCtlExe = $FlatCtlExe
+} else {
+    $SrcModDll = Join-Path $DistDir "cbdhsvc_mod.dll"
+    $SrcCtlExe = Join-Path $DistDir "cbdhsvc_ctl.exe"
+}
 
 if ($Rebuild -or -not (Test-Path $SrcModDll) -or -not (Test-Path $SrcCtlExe)) {
     if (-not (Test-Path $BuildScript)) {
-        throw "Prebuilt binaries not found in '$DistDir' and build.ps1 is not present. Download a full release archive or clone the repository to build from source."
+        throw "Prebuilt binaries not found next to install.ps1 (or in '$DistDir') and build.ps1 is not present. Download a full release archive or clone the repository to build from source."
     }
     & $BuildScript
+    $SrcModDll = Join-Path $DistDir "cbdhsvc_mod.dll"
+    $SrcCtlExe = Join-Path $DistDir "cbdhsvc_ctl.exe"
 }
 
 # Strip Mark-of-the-Web (Zone.Identifier) from downloaded release binaries before running/installing
