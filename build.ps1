@@ -61,6 +61,7 @@ $commonFlags = @(
     "-std=c11",
     "-O2",
     "-s",
+    "-fstack-protector-strong",
     "-Wall",
     "-Wextra",
     "-Werror",

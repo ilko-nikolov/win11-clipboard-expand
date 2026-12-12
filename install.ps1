@@ -45,10 +45,17 @@ Copy-Item -Path $SrcCtlExe -Destination $DstCtlExe -Force
 Write-Host "Installed binaries to $InstallDir"
 
 # Step 4: Configure ServiceDll in HKLM\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters
-$RegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"
-$existing = (Get-ItemProperty -Path $RegPath -Name "ServiceDll").ServiceDll
-$origRecorded = (Get-ItemProperty -Path $RegPath -Name "OriginalServiceDll" -ErrorAction SilentlyContinue).OriginalServiceDll
-if (-not $origRecorded -and ($existing -notlike "*cbdhsvc_mod.dll")) {
+$RegSubKey = "SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"
+$RegPath = "HKLM:\$RegSubKey"
+$hklmKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($RegSubKey, $false)
+try {
+    # Read without expanding REG_EXPAND_SZ so %SystemRoot%\System32\cbdhsvc.dll is preserved verbatim
+    $existing = [string]$hklmKey.GetValue("ServiceDll", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $origRecorded = [string]$hklmKey.GetValue("OriginalServiceDll", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+} finally {
+    if ($hklmKey) { $hklmKey.Dispose() }
+}
+if ([string]::IsNullOrEmpty($origRecorded) -and ($existing -notlike "*cbdhsvc_mod.dll")) {
     Set-ItemProperty -Path $RegPath -Name "OriginalServiceDll" -Value $existing -Type ExpandString
 }
 Set-ItemProperty -Path $RegPath -Name "ServiceDll" -Value $DstModDll -Type ExpandString

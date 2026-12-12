@@ -15,6 +15,16 @@ typedef struct PatchTargetRvas {
 
     uint32_t ctorBlockRva;
     bool     hasCtorBlock;
+    uint32_t vtableRva;
+    bool     resolvedViaVtable;
+
+    // Dynamically extracted ClipboardSettingsImpl member offsets
+    uint8_t  offMaxDiskSize;
+    uint8_t  offMaxItemSize;
+    uint8_t  offMaxTotalSize;
+    uint8_t  offMaxItemsCount;
+    uint8_t  offMaxPinnedCount;
+    uint8_t  offForceDisk;
 
     uint32_t getterMaxDiskSizeRva;
     uint32_t getterMaxDiskSizeOrigLen;
@@ -78,6 +88,14 @@ typedef struct LiveLimitsStatus {
     PatchSlotState ctorState;
 } LiveLimitsStatus;
 
+// Scans an in-memory PE image or raw file buffer for target RVAs and struct offsets.
+bool Patcher_FindTargetsFromBuffer(
+    const uint8_t *peBase,
+    size_t peLen,
+    bool mappedInMemory,
+    PatchTargetRvas *outTargets
+);
+
 // Scans clean System32\cbdhsvc.dll (or a specified path) on disk for target RVAs.
 bool Patcher_FindTargetsFromFile(const WCHAR *dllPath, PatchTargetRvas *outTargets);
 
@@ -87,9 +105,11 @@ bool Patcher_FindTargetsFromModule(HMODULE hMod, PatchTargetRvas *outTargets);
 // Applies memory patches directly to hMod in the current process.
 bool Patcher_ApplyInProcess(HMODULE hMod, const UnlockerConfig *cfg, PatchReport *outReport);
 
-// Applies memory patches to a running remote svchost.exe process hosting cbdhsvc.dll.
+// Applies memory patches to a running remote svchost.exe process hosting cbdhsvc.dll
+// (temporarily suspends remote process threads to prevent torn instruction execution).
 bool Patcher_ApplyRemote(
     HANDLE hProcess,
+    DWORD remotePid,
     uintptr_t remoteModBase,
     const PatchTargetRvas *targets,
     const UnlockerConfig *cfg,
@@ -102,6 +122,18 @@ bool Patcher_InspectRemote(
     uintptr_t remoteModBase,
     const PatchTargetRvas *targets,
     LiveLimitsStatus *outStatus
+);
+
+// Inspects a remote module's IAT (e.g. ole32.dll) for funcName and checks whether the slot
+// currently points within [hookModBase, hookModBase + hookModSize).
+bool Patcher_VerifyRemoteIatHook(
+    HANDLE hProcess,
+    uintptr_t targetModBase,
+    const char *funcName,
+    uintptr_t hookModBase,
+    uint32_t hookModSize,
+    bool *outIsHooked,
+    uintptr_t *outCurrentTarget
 );
 
 #endif

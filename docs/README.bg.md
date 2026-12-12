@@ -7,9 +7,9 @@
 ## Защо Windows 11 отхвърля големите скрийншоти и спира на 25 закачени елемента
 
 1. Лимит за размер (`4 MiB` на елемент, `5 MiB` общ буфер, `10 MiB` на диска): скрийншотите на цял екран се записват в клипборда като некомпресиран 32-битов битмап. При резолюция `2560 x 1440` един кадър е `14.06 MiB`, а при `4K` (`3840 x 2160`) е `31.64 MiB`. Услугата изхвърля всичко над `4 MiB`.
-2. Сблъсък за `OpenClipboard` с Phone Link (`CrossDeviceService.exe`): услугата `cbdhsvc.dll` изчаква `200 ms` след копиране, преди да прочете клипборда. Точно около `+201..+209 ms` процесът `CrossDeviceService.exe` също отваря клипборда: при малък отрязък го държи ~`0.5 ms`, но при голям скрийншот (`2560 x 1440`) го държи ~`6.3 ms`. Системният `ole32.dll` прави само един `Sleep(0)` и връща `CLIPBRD_E_CANT_OPEN` (`0x800401d0`), `Windows.ApplicationModel.DataTransfer.dll` го преглъща и връща празен пакет (`S_OK`), и `cbdhsvc` изпуска скрийншота. Модът прихваща `USER32.dll!OpenClipboard` през IAT таблицата на `ole32.dll` (`Hook_OpenClipboard`) и изчаква с кратки стъпки (`2..20 ms` до `1000 ms` по подразбиране), докато клипбордът се освободи.
-3. Лимит за закачени елементи (`25` броя): стандартните модове (като `expanded-clipboard` за Windhawk) пропускат функцията `get_ClipboardHistoryMaxPinnedItemsCount`, затова лимитът остава 25. Този проект пачва конструктора и петте getter функции, като менюто `Win + V` автоматично получава новите стойности през WinRT.
-4. Защита срещу изтриване след ъпдейт: ако след Windows Update оригиналният `cbdhsvc.dll` стартира дори веднъж преди мода, функцията `RestorePinnedItems` сама изтрива от диска всички закачени елементи над 25-тия или над `4 MiB`. Този проект пази синхронизирано резервно копие в `%LOCALAPPDATA%\ClipboardVault\Pinned` (универсален път за всеки потребител) и възстановява липсващите елементи преди стартирането на `cbdhsvc`. Умишлено откачените елементи се преместват в `%LOCALAPPDATA%\ClipboardVault\UnpinnedArchive` (до 50 последни елемента по подразбиране), а планирана задача `Win11ClipboardExpand-SelfHeal` възстановява регистрацията при нужда.
+2. Сблъсък за `OpenClipboard` с Phone Link (`CrossDeviceService.exe`): услугата `cbdhsvc.dll` изчаква `200 ms` след копиране, преди да прочете клипборда. Точно около `+201..+209 ms` процесът `CrossDeviceService.exe` също отваря клипборда: при малък отрязък го държи ~`0.5 ms`, но при голям скрийншот (`2560 x 1440`) го държи ~`6.3 ms`. Системният `ole32.dll` прави само един `Sleep(0)` и връща `CLIPBRD_E_CANT_OPEN` (`0x800401d0`), `Windows.ApplicationModel.DataTransfer.dll` го преглъща и връща празен пакет (`S_OK`), и `cbdhsvc` изпуска скрийншота. Модът прихваща `USER32.dll!OpenClipboard` през IAT таблицата на `ole32.dll` (`Hook_OpenClipboard`) и изчаква с прецизен high-resolution таймер (`2..20 ms` до `1000 ms` по подразбиране, без двойно блокиране при повторното извикване от `ole32`), докато клипбордът се освободи.
+3. Лимит за закачени елементи (`25` броя): стандартните модове (като `expanded-clipboard` за Windhawk) пропускат функцията `get_ClipboardHistoryMaxPinnedItemsCount`, затова лимитът остава 25. Този проект извлича офсетите динамично от конструктора и vtable-а и пачва петте getter функции, като менюто `Win + V` автоматично получава новите стойности през WinRT.
+4. Защита срещу изтриване след ъпдейт: ако след Windows Update оригиналният `cbdhsvc.dll` стартира дори веднъж преди мода, функцията `RestorePinnedItems` сама изтрива от диска всички закачени елементи над 25-тия или над `4 MiB`. Този проект пази синхронизирано резервно копие в `%LOCALAPPDATA%\ClipboardVault\Pinned` (универсален път за всеки потребител, със staged запис, атомен merge на `metadata.json` и защита срещу внезапно масово изтриване) и възстановява липсващите елементи преди стартирането на `cbdhsvc`. Умишлено откачените елементи се преместват в `%LOCALAPPDATA%\ClipboardVault\UnpinnedArchive` (до 50 последни елемента по подразбиране, заедно с метаданните за лесно възстановяване), а планирана задача `Win11ClipboardExpand-SelfHeal` възстановява регистрацията при нужда и записва действията си в `%ProgramData%\Win11ClipboardExpand\selfheal.log`.
 
 ## Промяна на константите преди компилация
 
@@ -40,18 +40,21 @@
 
 ```powershell
 .\build.ps1
+.\test.ps1      # По желание: unit тестове за пачера, метаданните и Vault защитите
 .\install.ps1
 ```
 
-Инструментът `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe` поддържа следните команди, а логовете се записват в `%LOCALAPPDATA%\ClipboardVault\service.log` (до `64 KiB`):
+Инструментът `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe` поддържа следните команди, а логовете се записват в `%LOCALAPPDATA%\ClipboardVault\service.log` (до `64 KiB`) и `%ProgramData%\Win11ClipboardExpand\selfheal.log` (при `SYSTEM` self-heal):
 
 ```powershell
-cbdhsvc_ctl.exe status           # Активни лимити в паметта, OpenClipboard retry и брой в Vault
-cbdhsvc_ctl.exe vault-backup     # Ръчно копиране на System Pinned към Vault
-cbdhsvc_ctl.exe vault-restore    # Възстановяване на липсващи елементи от Vault
-cbdhsvc_ctl.exe live-patch       # Пачване на работещия cbdhsvc без рестарт
-cbdhsvc_ctl.exe restart-service  # Спиране, синхронизация на Vault и стартиране на услугата
-cbdhsvc_ctl.exe self-heal        # Проверка/поправка на ServiceDll след Windows Update
+cbdhsvc_ctl.exe status                         # Активни лимити в паметта, жив ole32 IAT hook и брой в Vault
+cbdhsvc_ctl.exe vault-backup                   # Ръчно копиране на System Pinned към Vault
+cbdhsvc_ctl.exe vault-restore                  # Възстановяване на липсващи елементи от Vault
+cbdhsvc_ctl.exe archive-list                   # Списък на елементите в UnpinnedArchive
+cbdhsvc_ctl.exe archive-restore <{GUID}|all>   # Възстановяване на елемент(и) от UnpinnedArchive
+cbdhsvc_ctl.exe live-patch                     # Пачване на работещия cbdhsvc без рестарт
+cbdhsvc_ctl.exe restart-service                # Спиране, синхронизация на Vault и стартиране на услугата
+cbdhsvc_ctl.exe self-heal                      # Проверка/поправка на ServiceDll след Windows Update
 ```
 
 Деинсталация (в PowerShell като Администратор; връща оригиналния `ServiceDll` и пази `%LOCALAPPDATA%\ClipboardVault`, освен с `-PurgeVault`):

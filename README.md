@@ -17,9 +17,9 @@ Two size/count caps are compiled directly into `ClipboardSettingsImpl` inside `C
 ## How this project solves it
 
 - Proxy `ServiceDll`: `HKLM\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters\ServiceDll` points to `cbdhsvc_mod.dll`. Windows' per-user clipboard service (`svchost.exe -k ClipboardSvcGroup -p`) loads our small 64-bit DLL directly instead of spawning another background application.
-- Runtime signature patching and `OpenClipboard` contention recovery: before forwarding to `ServiceMain` in `C:\Windows\System32\cbdhsvc.dll`, `cbdhsvc_mod.dll` locates the `ClipboardSettingsImpl` constructor and all five limit getters in `.text` by byte signature and patches them in RAM. The `Win + V` UI (`TextInputHost.exe`) reads its limits over WinRT from `cbdhsvc`, so the UI updates automatically. `cbdhsvc_mod.dll` also hooks `USER32.dll!OpenClipboard` in `ole32.dll`'s IAT (`Hook_OpenClipboard`) so `OleGetClipboard` waits with brief stepped backoff (`2` to `20 ms`, up to `1000 ms` by default) when another listener such as `CrossDeviceService.exe` holds the clipboard instead of returning an empty screenshot.
-- Vault backup and recovery: before `cbdhsvc.dll` starts, `cbdhsvc_mod.dll` restores any missing items from `%LOCALAPPDATA%\ClipboardVault\Pinned` back into `%LOCALAPPDATA%\Microsoft\Windows\Clipboard\Pinned` with original NTFS creation timestamps preserved so pinned sort order stays intact. While running patched, a filesystem watcher backs up newly pinned items and moves intentionally unpinned items to `%LOCALAPPDATA%\ClipboardVault\UnpinnedArchive` (up to 50 recent items by default). If patching ever fails on a future Windows build, Vault deletion mirroring is disabled so backups stay read-only.
-- Update self-heal: a lightweight one-shot scheduled task (`Win11ClipboardExpand-SelfHeal`) runs `cbdhsvc_ctl.exe self-heal` at logon and startup. If a major Windows Feature Update resets `ServiceDll` back to `System32\cbdhsvc.dll`, `self-heal` restores the key and restarts `cbdhsvc`, recovering pinned items from Vault. Otherwise it exits immediately.
+- Runtime signature patching and `OpenClipboard` contention recovery: before forwarding to `ServiceMain` in `C:\Windows\System32\cbdhsvc.dll`, `cbdhsvc_mod.dll` locates the `ClipboardSettingsImpl` constructor, dynamically extracts struct offsets, resolves all five limit getters through its vtable (with `.text` fallback), and patches them in RAM. The `Win + V` UI (`TextInputHost.exe`) reads its limits over WinRT from `cbdhsvc`, so the UI updates automatically. `cbdhsvc_mod.dll` also hooks `USER32.dll!OpenClipboard` in `ole32.dll`'s IAT (`Hook_OpenClipboard`) using high-resolution waitable timers (`2` to `20 ms` stepped backoff, up to `1000 ms` by default, deduplicating `ole32`'s immediate `Sleep(0)` re-call) so `OleGetClipboard` waits cleanly when another listener such as `CrossDeviceService.exe` holds the clipboard instead of returning an empty screenshot.
+- Vault backup and recovery: before `cbdhsvc.dll` starts, `cbdhsvc_mod.dll` restores any missing or incomplete items from `%LOCALAPPDATA%\ClipboardVault\Pinned` back into `%LOCALAPPDATA%\Microsoft\Windows\Clipboard\Pinned` with original NTFS creation timestamps preserved and atomic container `metadata.json` merging so pinned sort order stays intact. While running patched, a filesystem watcher backs up newly pinned or updated items via staging (comparing every payload file's size and timestamp), protects against sudden mass wipes with a circuit breaker, and moves intentionally unpinned items (with their container metadata entry preserved) to `%LOCALAPPDATA%\ClipboardVault\UnpinnedArchive` (up to 50 recent items by default). If patching ever fails on a future Windows build, Vault deletion mirroring is disabled so backups stay read-only.
+- Update self-heal: a lightweight one-shot scheduled task (`Win11ClipboardExpand-SelfHeal`) runs `cbdhsvc_ctl.exe self-heal` at logon and startup. If a major Windows Feature Update resets `ServiceDll` back to `System32\cbdhsvc.dll`, `self-heal` restores the key, restarts active user `cbdhsvc_*` instances, and logs the repair to `%ProgramData%\Win11ClipboardExpand\selfheal.log`. Otherwise it exits immediately without disk writes.
 - Zero hardcoded usernames: all user paths resolve dynamically via `%LOCALAPPDATA%` (`LOCALAPPDATA` environment variable with `SHGetFolderPathW` fallback).
 
 ## Default limits
@@ -66,21 +66,26 @@ Requirements: Windows 11 x64, Administrator PowerShell for installation. If the 
 # Build dist\cbdhsvc_mod.dll and dist\cbdhsvc_ctl.exe
 .\build.ps1
 
+# Optional: run core unit tests (patcher, metadata merge, Vault integrity, circuit breaker)
+.\test.ps1
+
 # Install in an elevated (Administrator) PowerShell terminal (supports -Rebuild and -InstallDir)
 .\install.ps1
 ```
 
 ## Management commands (`cbdhsvc_ctl.exe`)
 
-After installation, `cbdhsvc_ctl.exe` is in `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`, and runtime diagnostics are logged to `%LOCALAPPDATA%\ClipboardVault\service.log` (rotating at `64 KiB`):
+After installation, `cbdhsvc_ctl.exe` is in `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`. Runtime diagnostics are logged to `%LOCALAPPDATA%\ClipboardVault\service.log` (rotating at `64 KiB`), and `SYSTEM` self-heal actions/errors are logged to `%ProgramData%\Win11ClipboardExpand\selfheal.log`:
 
 ```powershell
-cbdhsvc_ctl.exe status           # Inspect ServiceDll, live RAM limits, OpenClipboard retry, and Vault
-cbdhsvc_ctl.exe vault-backup     # Copy System Pinned items to Vault manually
-cbdhsvc_ctl.exe vault-restore    # Restore missing Vault items to System Pinned
-cbdhsvc_ctl.exe live-patch       # Patch running cbdhsvc in RAM without restart
-cbdhsvc_ctl.exe restart-service  # Stop service, restore Vault, start service
-cbdhsvc_ctl.exe self-heal        # Verify/repair ServiceDll registration after Windows Updates
+cbdhsvc_ctl.exe status                         # Inspect ServiceDll, live RAM limits, ole32 IAT hook, and Vault
+cbdhsvc_ctl.exe vault-backup                   # Copy new/updated System Pinned items to Vault manually
+cbdhsvc_ctl.exe vault-restore                  # Restore missing/incomplete Vault items to System Pinned
+cbdhsvc_ctl.exe archive-list                   # List items saved in UnpinnedArchive with timestamps and sizes
+cbdhsvc_ctl.exe archive-restore <{GUID}|all>   # Restore archived item(s) back into Vault and System Pinned
+cbdhsvc_ctl.exe live-patch                     # Patch running cbdhsvc in RAM without restart
+cbdhsvc_ctl.exe restart-service                # Stop service, restore Vault, start service
+cbdhsvc_ctl.exe self-heal                      # Verify/repair ServiceDll registration after Windows Updates
 ```
 
 ## Uninstall

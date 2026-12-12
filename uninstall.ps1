@@ -11,9 +11,18 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw "uninstall.ps1 must run in an Administrator PowerShell prompt."
 }
 
-$RegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"
-$origRecorded = (Get-ItemProperty -Path $RegPath -Name "OriginalServiceDll" -ErrorAction SilentlyContinue).OriginalServiceDll
-$stockDll = if ($origRecorded) { $origRecorded } else { "%SystemRoot%\System32\cbdhsvc.dll" }
+$RegSubKey = "SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"
+$RegPath = "HKLM:\$RegSubKey"
+$origRecorded = ""
+$hklmKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($RegSubKey, $false)
+try {
+    if ($hklmKey) {
+        $origRecorded = [string]$hklmKey.GetValue("OriginalServiceDll", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    }
+} finally {
+    if ($hklmKey) { $hklmKey.Dispose() }
+}
+$stockDll = if (-not [string]::IsNullOrEmpty($origRecorded)) { $origRecorded } else { "%SystemRoot%\System32\cbdhsvc.dll" }
 
 $svcs = @(Get-Service "cbdhsvc_*" -ErrorAction SilentlyContinue)
 $wasRunningNames = @()

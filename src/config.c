@@ -2,8 +2,11 @@
 #include <shlobj.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 #include <wctype.h>
+
+static SRWLOCK g_logLock = SRWLOCK_INIT;
 
 static uint64_t ClampU64(uint64_t val, uint64_t minVal, uint64_t maxVal) {
     if (val < minVal) return minVal;
@@ -17,19 +20,44 @@ static uint32_t ClampU32(uint32_t val, uint32_t minVal, uint32_t maxVal) {
     return val;
 }
 
+bool Str_CopyW(WCHAR *dst, size_t dstChars, const WCHAR *src) {
+    if (!dst || dstChars == 0) return false;
+    if (!src) {
+        dst[0] = L'\0';
+        return false;
+    }
+    size_t len = wcslen(src);
+    if (len >= dstChars) {
+        wmemcpy(dst, src, dstChars - 1);
+        dst[dstChars - 1] = L'\0';
+        return false;
+    }
+    wmemcpy(dst, src, len + 1);
+    return true;
+}
+
 bool Path_JoinW(WCHAR *dst, size_t dstChars, const WCHAR *base, const WCHAR *child) {
-    if (!dst || dstChars == 0 || !base || !child) return false;
+    if (!dst || dstChars == 0) return false;
+    if (!base || !child) {
+        dst[0] = L'\0';
+        return false;
+    }
     size_t baseLen = wcslen(base);
     bool baseHasSep = (baseLen > 0 && (base[baseLen - 1] == L'\\' || base[baseLen - 1] == L'/'));
     while (*child == L'\\' || *child == L'/') child++;
+    size_t childLen = wcslen(child);
+    size_t sepLen = (baseHasSep || baseLen == 0) ? 0 : 1;
 
-    int written;
-    if (baseHasSep || baseLen == 0) {
-        written = _snwprintf(dst, dstChars, L"%ls%ls", base, child);
-    } else {
-        written = _snwprintf(dst, dstChars, L"%ls\\%ls", base, child);
+    if (baseLen + sepLen + childLen >= dstChars) {
+        dst[0] = L'\0';
+        return false;
     }
-    return written >= 0 && (size_t)written < dstChars;
+    wmemcpy(dst, base, baseLen);
+    if (sepLen) {
+        dst[baseLen] = L'\\';
+    }
+    wmemcpy(dst + baseLen + sepLen, child, childLen + 1);
+    return true;
 }
 
 bool Path_ParentDirW(WCHAR *dst, size_t dstChars, const WCHAR *path) {
@@ -60,9 +88,8 @@ bool Dir_CreateRecursiveW(const WCHAR *path) {
     }
 
     WCHAR tmp[MAX_UNLOCKER_PATH];
-    size_t len = wcslen(path);
-    if (len >= MAX_UNLOCKER_PATH) return false;
-    wmemcpy(tmp, path, len + 1);
+    if (!Str_CopyW(tmp, MAX_UNLOCKER_PATH, path)) return false;
+    size_t len = wcslen(tmp);
 
     for (size_t i = 0; i < len; i++) {
         if (tmp[i] == L'\\' || tmp[i] == L'/') {
@@ -92,10 +119,27 @@ static bool ResolveLocalAppDataW(WCHAR *outDir, size_t outChars) {
     }
     WCHAR shPath[MAX_PATH];
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, shPath))) {
-        int written = _snwprintf(outDir, outChars, L"%ls", shPath);
-        return written >= 0 && (size_t)written < outChars;
+        return Str_CopyW(outDir, outChars, shPath);
     }
     return false;
+}
+
+bool Config_GetSystemLogPathW(WCHAR *outPath, size_t outChars) {
+    if (!outPath || outChars == 0) return false;
+    WCHAR progData[MAX_UNLOCKER_PATH];
+    DWORD n = GetEnvironmentVariableW(L"ProgramData", progData, MAX_UNLOCKER_PATH);
+    if (n == 0 || n >= MAX_UNLOCKER_PATH) {
+        WCHAR shPath[MAX_PATH];
+        if (!SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, shPath)) ||
+            !Str_CopyW(progData, MAX_UNLOCKER_PATH, shPath)) {
+            return false;
+        }
+    }
+    WCHAR logDir[MAX_UNLOCKER_PATH];
+    if (!Path_JoinW(logDir, MAX_UNLOCKER_PATH, progData, L"Win11ClipboardExpand")) {
+        return false;
+    }
+    return Path_JoinW(outPath, outChars, logDir, L"selfheal.log");
 }
 
 #if ALLOW_REGISTRY_OVERRIDES
@@ -112,14 +156,29 @@ static bool ReadHkcuDword(HKEY hKey, const WCHAR *name, uint32_t *outVal) {
 }
 
 static bool ReadHkcuString(HKEY hKey, const WCHAR *name, WCHAR *outBuf, size_t outChars) {
+    if (!outBuf || outChars < 2) return false;
+    WCHAR raw[MAX_UNLOCKER_PATH];
     DWORD type = 0;
-    DWORD byteSz = (DWORD)(outChars * sizeof(WCHAR));
-    LSTATUS st = RegQueryValueExW(hKey, name, NULL, &type, (LPBYTE)outBuf, &byteSz);
-    if (st == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && byteSz >= sizeof(WCHAR)) {
+    DWORD byteSz = (DWORD)((MAX_UNLOCKER_PATH - 1) * sizeof(WCHAR));
+    LSTATUS st = RegQueryValueExW(hKey, name, NULL, &type, (LPBYTE)raw, &byteSz);
+    if (st != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || byteSz < sizeof(WCHAR)) {
+        return false;
+    }
+    size_t rawChars = byteSz / sizeof(WCHAR);
+    if (rawChars >= MAX_UNLOCKER_PATH) rawChars = MAX_UNLOCKER_PATH - 1;
+    raw[rawChars] = L'\0';
+    if (raw[0] == L'\0') return false;
+
+    if (type == REG_EXPAND_SZ) {
+        DWORD exp = ExpandEnvironmentStringsW(raw, outBuf, (DWORD)outChars);
+        if (exp == 0 || exp > outChars) {
+            outBuf[0] = L'\0';
+            return false;
+        }
         outBuf[outChars - 1] = L'\0';
         return outBuf[0] != L'\0';
     }
-    return false;
+    return Str_CopyW(outBuf, outChars, raw) && outBuf[0] != L'\0';
 }
 #endif
 
@@ -141,7 +200,7 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
     cfg->openClipboardRetryMs   = DEFAULT_OPEN_CLIPBOARD_RETRY_MS;
 
     WCHAR vaultSubpath[MAX_UNLOCKER_PATH];
-    _snwprintf(vaultSubpath, MAX_UNLOCKER_PATH, L"%ls", DEFAULT_VAULT_SUBPATH);
+    Str_CopyW(vaultSubpath, MAX_UNLOCKER_PATH, DEFAULT_VAULT_SUBPATH);
 
 #if ALLOW_REGISTRY_OVERRIDES
     HKEY hKey = NULL;
@@ -177,7 +236,7 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
         WCHAR customVault[MAX_UNLOCKER_PATH];
         if (ReadHkcuString(hKey, L"ModVaultSubpath", customVault, MAX_UNLOCKER_PATH)) {
             if (wcsstr(customVault, L"..") == NULL) {
-                _snwprintf(vaultSubpath, MAX_UNLOCKER_PATH, L"%ls", customVault);
+                Str_CopyW(vaultSubpath, MAX_UNLOCKER_PATH, customVault);
             }
         }
         RegCloseKey(hKey);
@@ -199,7 +258,7 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
     Path_JoinW(cfg->systemPinnedDir, MAX_UNLOCKER_PATH, cfg->localAppDataDir, SYSTEM_PINNED_REL_PATH);
 
     if (IsAbsoluteDrivePathW(vaultSubpath)) {
-        _snwprintf(cfg->vaultPinnedDir, MAX_UNLOCKER_PATH, L"%ls", vaultSubpath);
+        Str_CopyW(cfg->vaultPinnedDir, MAX_UNLOCKER_PATH, vaultSubpath);
     } else {
         Path_JoinW(cfg->vaultPinnedDir, MAX_UNLOCKER_PATH, cfg->localAppDataDir, vaultSubpath);
     }
@@ -212,60 +271,111 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
     Path_JoinW(cfg->vaultLogPath, MAX_UNLOCKER_PATH, cfg->vaultRootDir, L"service.log");
 }
 
-void Unlocker_Log(const UnlockerConfig *cfg, const char *fmt, ...) {
-    if (!cfg || !cfg->vaultLogPath[0]) return;
-    Dir_CreateRecursiveW(cfg->vaultRootDir);
-
+static HANDLE OpenLogFileWithDirRetry(const WCHAR *logPath) {
+    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     HANDLE hFile = CreateFileW(
-        cfg->vaultLogPath,
+        logPath,
         FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        share,
         NULL,
         OPEN_ALWAYS,
         FILE_ATTRIBUTE_NORMAL,
         NULL
     );
-    if (hFile == INVALID_HANDLE_VALUE) return;
-
-    LARGE_INTEGER size;
-    if (GetFileSizeEx(hFile, &size) && size.QuadPart > 65536) {
-        CloseHandle(hFile);
-        WCHAR oldLog[MAX_UNLOCKER_PATH];
-        _snwprintf(oldLog, MAX_UNLOCKER_PATH, L"%ls.old", cfg->vaultLogPath);
-        MoveFileExW(cfg->vaultLogPath, oldLog, MOVEFILE_REPLACE_EXISTING);
-        hFile = CreateFileW(
-            cfg->vaultLogPath,
-            FILE_APPEND_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            NULL,
-            CREATE_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            NULL
-        );
-        if (hFile == INVALID_HANDLE_VALUE) return;
+    if (hFile != INVALID_HANDLE_VALUE) {
+        return hFile;
     }
+    DWORD err = GetLastError();
+    if (err == ERROR_PATH_NOT_FOUND || err == ERROR_FILE_NOT_FOUND) {
+        WCHAR parent[MAX_UNLOCKER_PATH];
+        if (Path_ParentDirW(parent, MAX_UNLOCKER_PATH, logPath) && Dir_CreateRecursiveW(parent)) {
+            hFile = CreateFileW(
+                logPath,
+                FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
+                share,
+                NULL,
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                NULL
+            );
+        }
+    }
+    return hFile;
+}
+
+static void LogVToFile(const WCHAR *logPath, const char *fmt, va_list ap) {
+    if (!logPath || !logPath[0] || !fmt) return;
 
     SYSTEMTIME st;
     GetLocalTime(&st);
 
     char line[1024];
-    int prefixLen = _snprintf(
+    int prefixLen = snprintf(
         line, sizeof(line),
         "[%04u-%02u-%02u %02u:%02u:%02u.%03u pid=%lu] ",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
         GetCurrentProcessId()
     );
-    if (prefixLen > 0 && (size_t)prefixLen < sizeof(line) - 4) {
-        va_list ap;
-        va_start(ap, fmt);
-        int msgLen = _vsnprintf(line + prefixLen, sizeof(line) - (size_t)prefixLen - 3, fmt, ap);
-        va_end(ap);
-        size_t total = (msgLen > 0) ? (size_t)prefixLen + (size_t)msgLen : (size_t)prefixLen;
-        if (total > sizeof(line) - 3) total = sizeof(line) - 3;
-        line[total++] = '\r';
-        line[total++] = '\n';
-        DWORD written = 0;
-        WriteFile(hFile, line, (DWORD)total, &written, NULL);
+    if (prefixLen <= 0 || (size_t)prefixLen >= sizeof(line) - 4) {
+        return;
     }
-    CloseHandle(hFile);
+
+    size_t avail = sizeof(line) - (size_t)prefixLen - 2; // Reserve \r\n
+    int msgLen = vsnprintf(line + prefixLen, avail, fmt, ap);
+    size_t addLen = 0;
+    if (msgLen < 0) {
+        line[prefixLen + avail - 1] = '\0';
+        addLen = strlen(line + prefixLen);
+    } else if ((size_t)msgLen >= avail) {
+        addLen = avail - 1;
+    } else {
+        addLen = (size_t)msgLen;
+    }
+
+    size_t total = (size_t)prefixLen + addLen;
+    line[total++] = '\r';
+    line[total++] = '\n';
+
+    AcquireSRWLockExclusive(&g_logLock);
+
+    HANDLE hFile = OpenLogFileWithDirRetry(logPath);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER size;
+        if (GetFileSizeEx(hFile, &size) && size.QuadPart > 65536) {
+            CloseHandle(hFile);
+            hFile = INVALID_HANDLE_VALUE;
+
+            WCHAR oldLog[MAX_UNLOCKER_PATH];
+            size_t pathLen = wcslen(logPath);
+            if (pathLen + 4 < MAX_UNLOCKER_PATH) {
+                wmemcpy(oldLog, logPath, pathLen);
+                wmemcpy(oldLog + pathLen, L".old", 5);
+                MoveFileExW(logPath, oldLog, MOVEFILE_REPLACE_EXISTING);
+            }
+            hFile = OpenLogFileWithDirRetry(logPath);
+        }
+
+        if (hFile != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(hFile, line, (DWORD)total, &written, NULL);
+            CloseHandle(hFile);
+        }
+    }
+
+    ReleaseSRWLockExclusive(&g_logLock);
+}
+
+void Unlocker_LogToFile(const WCHAR *logPath, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    LogVToFile(logPath, fmt, ap);
+    va_end(ap);
+}
+
+void Unlocker_Log(const UnlockerConfig *cfg, const char *fmt, ...) {
+    if (!cfg || !cfg->vaultLogPath[0]) return;
+    va_list ap;
+    va_start(ap, fmt);
+    LogVToFile(cfg->vaultLogPath, fmt, ap);
+    va_end(ap);
 }

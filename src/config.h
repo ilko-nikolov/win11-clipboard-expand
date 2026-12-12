@@ -97,6 +97,13 @@ typedef struct UnlockerConfig {
 // and applies optional HKCU registry overrides if ALLOW_REGISTRY_OVERRIDES is 1.
 void Config_LoadEffective(UnlockerConfig *cfg);
 
+// Resolves %ProgramData%\Win11ClipboardExpand\selfheal.log for SYSTEM-context logging.
+bool Config_GetSystemLogPathW(WCHAR *outPath, size_t outChars);
+
+// Copies src into dst (count in WCHARs), always null-terminating dst.
+// Returns false if truncated or invalid arguments.
+bool Str_CopyW(WCHAR *dst, size_t dstChars, const WCHAR *src);
+
 // Safely joins two wide path segments into dst (count in WCHARs).
 bool Path_JoinW(WCHAR *dst, size_t dstChars, const WCHAR *base, const WCHAR *child);
 
@@ -106,7 +113,10 @@ bool Path_ParentDirW(WCHAR *dst, size_t dstChars, const WCHAR *path);
 // Creates path and any missing parent directories.
 bool Dir_CreateRecursiveW(const WCHAR *path);
 
-// Appends a timestamped UTF-8 line to vaultLogPath (auto-rotates at 64 KiB).
+// Appends a timestamped UTF-8 line to vaultLogPath (thread-safe, auto-rotates at 64 KiB).
 void Unlocker_Log(const UnlockerConfig *cfg, const char *fmt, ...);
+
+// Appends a timestamped UTF-8 line to an explicit log path (thread-safe, auto-rotates at 64 KiB).
+void Unlocker_LogToFile(const WCHAR *logPath, const char *fmt, ...);
 
 #endif
