@@ -5,7 +5,7 @@
 [![Background apps](https://img.shields.io/badge/extra%20processes-0-2EA043?style=flat-square)](#как-работи-под-капака)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](../LICENSE)
 
-[English README](../README.md) | [Техническа документация (AGENTS.md)](../AGENTS.md)
+[English README](../README.md) | [Agent Skill](../skills/win11-clipboard-expand/SKILL.md) | [Техническа документация (AGENTS.md)](../AGENTS.md)
 
 Премахва две досадни ограничения вградени в историята на клипборда на Windows 11 (`Win + V`): тихото изчезване на скрийншотите на цял екран и тавана от 25 закачени елемента.
 
@@ -41,30 +41,51 @@
 
 ## Бърз старт
 
-Изисквания: Windows 11 (x64) и PowerShell като Администратор за инсталацията. Ако нямаш инсталиран Zig, `build.ps1` го инсталира автоматично през `winget`.
+Изисквания: Windows 11 (x64) и PowerShell като Администратор за инсталацията.
+
+### Вариант 1: Инсталация от GitHub Releases (препоръчителен, без компилатор)
+
+1. Свали последния `win11-clipboard-expand-v*-win-x64.zip` от [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) и го разархивирай.
+2. Отвори PowerShell като Администратор в разархивираната папка и изпълни:
 
 ```powershell
-# 1. Компилиране на dist\cbdhsvc_mod.dll и dist\cbdhsvc_ctl.exe (обикновен PowerShell)
-.\build.ps1
-
-# 2. Инсталация и рестарт на клипборд услугата (PowerShell като Администратор)
-.\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 > [!NOTE]
-> Ако PowerShell блокира локални `.ps1` скриптове заради политиката по подразбиране, стартирай ги с `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1` (същото важи за `install.ps1` и `uninstall.ps1`).
+> Бележка за Windows SmartScreen: готовите файлове в Releases се компилират автоматично в GitHub Actions директно от това репо, но нямат платен Authenticode сертификат. При сваляне на `.zip` архива през браузър Windows SmartScreen може да покаже предупреждение за "Unknown publisher" (натисни `More info` -> `Run anyway`). Всеки Release включва `SHA256SUMS.txt` и GitHub Build Provenance Attestation (`gh attestation verify <zip> --repo ilko-nikolov/win11-clipboard-expand`). Свалянето през PowerShell (`Invoke-WebRequest`) или локалната компилация от сорс кода по-долу избягват Mark-of-the-Web предупрежденията.
 
-По всяко време можеш да провериш дали всичко е активно:
+### Вариант 2: Компилация от сорс кода
 
-```powershell
-& "C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe" status
-```
-
-По желание можеш да пуснеш unit тестовете (проверяват сканирането върху твоя `cbdhsvc.dll`, пачването, Vault защитата и архива, без да пипат работещата услуга):
+Ако нямаш инсталиран Zig, `build.ps1` го инсталира автоматично през `winget`.
 
 ```powershell
-.\test.ps1
+# 1. Компилиране на dist\cbdhsvc_mod.dll и dist\cbdhsvc_ctl.exe (обикновен PowerShell)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+# 2. Инсталация и рестарт на клипборд услугата (PowerShell като Администратор)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+След инсталацията `C:\Program Files\Win11ClipboardExpand` се добавя в системния `PATH` (подай `-NoPath` на `install.ps1`, ако не искаш това). Провери статуса от всеки нов терминал:
+
+```powershell
+cbdhsvc_ctl status
+```
+
+По желание можеш да пуснеш unit и CLI тестовете (проверяват сканирането върху твоя `cbdhsvc.dll`, пачването, Vault защитата, архива и JSON изхода, без да пипат работещата услуга):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
+```
+
+## За ИИ агенти
+
+Проектът е подготвен за управление от локални ИИ агенти без интерактивни диалози и без ръчно пипане на регистъра:
+
+- Всяка команда на `cbdhsvc_ctl.exe` поддържа `--json` за структуриран изход (включително флаг `adminRequired` при липса на права), както и `--help` и `--version`.
+- Настройките се четат и променят директно с `cbdhsvc_ctl config get --json`, `cbdhsvc_ctl config set <key> <value> --json` и `cbdhsvc_ctl config reset [<key>|all] --json`.
+- В [skills/win11-clipboard-expand/SKILL.md](../skills/win11-clipboard-expand/SKILL.md) (и във всеки Release архив) има готов Agent Skill с инструкции за автоматично сваляне, SHA-256 проверка, конфигурация и диагностика.
 
 ## Деинсталация
 
@@ -106,15 +127,27 @@
 | Четене на настройки от регистъра | `1` (вкл.) | `ALLOW_REGISTRY_OVERRIDES` | `-NoRegistryOverrides` |
 | Път на Vault копието | `ClipboardVault\Pinned` | `DEFAULT_VAULT_SUBPATH` | Редакция в `src/config.h` |
 
-`install.ps1` приема също `-Rebuild` и `-InstallDir <път>`.
+`build.ps1` приема също `-Version <версия>`, а `install.ps1` приема `-Rebuild`, `-NoPath` и `-InstallDir <път>`.
 
 </details>
 
 <details>
-<summary>Промяна на настройките през регистъра (без прекомпилация)</summary>
+<summary>Промяна на настройките през CLI или регистъра (без прекомпилация)</summary>
 
-Когато `ALLOW_REGISTRY_OVERRIDES` е `1` (по подразбиране), можеш да зададеш стойности в `HKCU\Software\Microsoft\Clipboard` и да пуснеш `cbdhsvc_ctl.exe restart-service`:
+Когато `ALLOW_REGISTRY_OVERRIDES` е `1` (по подразбиране), можеш да променяш настройките директно през `cbdhsvc_ctl`:
 
+```powershell
+cbdhsvc_ctl config get
+cbdhsvc_ctl config set max-item-mb 256
+cbdhsvc_ctl config set max-pinned 1000
+cbdhsvc_ctl config set persist-unpinned true
+cbdhsvc_ctl config reset all
+cbdhsvc_ctl restart-service
+```
+
+Поддържани ключове (`config set` / `config reset`): `max-pinned`, `max-history`, `max-item-mb`, `max-disk-mb`, `max-total-mb`, `persist-unpinned`, `archive-unpinned`, `max-archive`, `open-retry-ms`, `vault-subpath`.
+
+Стойности в регистъра под `HKCU\Software\Microsoft\Clipboard`:
 - `DWORD`: `ModMaxPinnedItems`, `ModMaxHistoryItems`, `ModMaxItemSizeMB`, `ModMaxDiskItemSizeMB`, `ModMaxTotalSizeMB`, `ModPersistUnpinnedHistory`, `ModArchiveUnpinned`, `ModMaxArchiveItems`, `ModOpenClipboardRetryMs`
 - `REG_SZ` или `REG_EXPAND_SZ`: `ModVaultSubpath` (относителен път под `%LOCALAPPDATA%` или пълен път с буква на диск)
 
@@ -123,17 +156,22 @@
 <details>
 <summary>CLI команди и логове (cbdhsvc_ctl.exe)</summary>
 
-След инсталация инструментът е в `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`:
+След инсталация `cbdhsvc_ctl.exe` е в системния `PATH` (`C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`). Всяка команда приема `--json` за машинно четим изход:
 
 ```powershell
-cbdhsvc_ctl.exe status                         # Активни лимити в паметта, жив ole32 IAT hook и брой в Vault
-cbdhsvc_ctl.exe vault-backup                   # Ръчно копиране на System Pinned към Vault
-cbdhsvc_ctl.exe vault-restore                  # Възстановяване на липсващи елементи от Vault
-cbdhsvc_ctl.exe archive-list                   # Списък на елементите в UnpinnedArchive с дати и размери
-cbdhsvc_ctl.exe archive-restore <{GUID}|all>   # Възстановяване на елемент(и) от UnpinnedArchive
-cbdhsvc_ctl.exe live-patch                     # Пачване на работещия cbdhsvc в паметта без рестарт
-cbdhsvc_ctl.exe restart-service                # Спиране, синхронизация на Vault и стартиране на услугата
-cbdhsvc_ctl.exe self-heal                      # Проверка/поправка на ServiceDll след Windows Update
+cbdhsvc_ctl status [--json]                        # Активни лимити в паметта, жив ole32 IAT hook и брой в Vault
+cbdhsvc_ctl config get [--json]                    # Текущи ефективни настройки
+cbdhsvc_ctl config set <key> <value> [--json]      # Запис на валидирана настройка в HKCU
+cbdhsvc_ctl config reset [<key>|all] [--json]      # Връщане на настройките по подразбиране
+cbdhsvc_ctl vault-backup [--json]                  # Ръчно копиране на System Pinned към Vault
+cbdhsvc_ctl vault-restore [--json]                 # Възстановяване на липсващи елементи от Vault
+cbdhsvc_ctl archive-list [--json]                  # Списък на елементите в UnpinnedArchive с дати и размери
+cbdhsvc_ctl archive-restore <{GUID}|all> [--json]  # Възстановяване на елемент(и) от UnpinnedArchive
+cbdhsvc_ctl live-patch [--json]                    # Пачване на работещия cbdhsvc в паметта без рестарт
+cbdhsvc_ctl restart-service [--json]               # Спиране, синхронизация на Vault и стартиране на услугата
+cbdhsvc_ctl self-heal [--json]                     # Проверка/поправка на ServiceDll след Windows Update
+cbdhsvc_ctl --version [--json]                     # Версия на инструмента
+cbdhsvc_ctl --help                                 # Пълна помощ
 ```
 
 Логовете се ротират автоматично на 64 KiB:

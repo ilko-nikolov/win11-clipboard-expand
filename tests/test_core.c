@@ -101,14 +101,34 @@ static void TestStringsAndLogging(const WCHAR *tmpRoot) {
     CHECK(GetFileSizeBytesW(logPath) != (size_t)-1 && GetFileSizeBytesW(logPath) < 65536, "Active log should be rotated under 64 KiB");
 }
 
+static bool IsClientWindowsHost(void) {
+    OSVERSIONINFOEXW ovi;
+    ZeroMemory(&ovi, sizeof(ovi));
+    ovi.dwOSVersionInfoSize = sizeof(ovi);
+    ovi.wProductType = VER_NT_WORKSTATION;
+    DWORDLONG mask = VerSetConditionMask(0, VER_PRODUCT_TYPE, VER_EQUAL);
+    return VerifyVersionInfoW(&ovi, VER_PRODUCT_TYPE, mask) != FALSE;
+}
+
 static void TestRealSystemCbdhsvcScan(void) {
     WCHAR sysDir[MAX_PATH], sysDll[MAX_UNLOCKER_PATH];
     UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
     CHECK(n > 0 && n < MAX_PATH, "GetSystemDirectoryW");
     CHECK(Path_JoinW(sysDll, MAX_UNLOCKER_PATH, sysDir, L"cbdhsvc.dll"), "join System32\\cbdhsvc.dll");
 
+    if (GetFileAttributesW(sysDll) == INVALID_FILE_ATTRIBUTES) {
+        printf("SKIP: System32\\cbdhsvc.dll is not present on this host.\n");
+        return;
+    }
+
     PatchTargetRvas t;
-    CHECK(Patcher_FindTargetsFromFile(sysDll, &t), "Patcher_FindTargetsFromFile on live System32\\cbdhsvc.dll");
+    bool matched = Patcher_FindTargetsFromFile(sysDll, &t);
+    if (!IsClientWindowsHost() && !matched) {
+        printf("SKIP: Windows Server host cbdhsvc.dll differs from Windows 11 client signature.\n");
+        return;
+    }
+
+    CHECK(matched, "Patcher_FindTargetsFromFile on live System32\\cbdhsvc.dll");
     CHECK(t.foundAllCore, "foundAllCore on live cbdhsvc.dll");
     CHECK(t.resolvedViaVtable, "resolvedViaVtable on live cbdhsvc.dll");
     CHECK(t.offMaxDiskSize == 0x58, "live offMaxDiskSize == 0x58");

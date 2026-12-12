@@ -11,6 +11,33 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw "uninstall.ps1 must run in an Administrator PowerShell prompt."
 }
 
+function Remove-DirectoryFromMachinePath([string]$DirPath) {
+    $envSubKey = "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($envSubKey, $true)
+    if (-not $key) { return $false }
+    try {
+        $rawPath = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $targetNorm = $DirPath.Trim().TrimEnd('\')
+        $parts = @($rawPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $kept = @($parts | Where-Object { $_.Trim().TrimEnd('\') -ine $targetNorm })
+        if ($kept.Count -eq $parts.Count) {
+            return $false
+        }
+        $key.SetValue("Path", ($kept -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        try {
+            $sig = '[DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+            $type = Add-Type -MemberDefinition $sig -Name "Win32EnvNotifyUninstall" -Namespace "Win11ClipExpand" -PassThru -ErrorAction SilentlyContinue
+            if ($type) {
+                $res = [UIntPtr]::Zero
+                [void]$type::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 2, 3000, [ref]$res)
+            }
+        } catch {}
+        return $true
+    } finally {
+        $key.Dispose()
+    }
+}
+
 $RegSubKey = "SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"
 $RegPath = "HKLM:\$RegSubKey"
 $origRecorded = ""
@@ -43,6 +70,10 @@ $TaskName = "Win11ClipboardExpand-SelfHeal"
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     Write-Host "Removed scheduled task '$TaskName'."
+}
+
+if (Remove-DirectoryFromMachinePath $InstallDir) {
+    Write-Host "Removed $InstallDir from system PATH."
 }
 
 if (Test-Path $InstallDir) {

@@ -5,7 +5,7 @@
 [![Background apps](https://img.shields.io/badge/extra%20processes-0-2EA043?style=flat-square)](#how-it-works-under-the-hood)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
-[Българска версия](docs/README.bg.md) | [Technical & agent guide](AGENTS.md)
+[Българска версия](docs/README.bg.md) | [Agent Skill](skills/win11-clipboard-expand/SKILL.md) | [Technical & agent guide](AGENTS.md)
 
 Fix two built-in limits of Windows 11 Clipboard History (`Win + V`): full-screen screenshots getting silently dropped, and pinned items stopping at 25.
 
@@ -41,30 +41,51 @@ On top of that, `Win + V` hard-caps pinned items at 25, and stock Windows automa
 
 ## Quick start
 
-Requirements: Windows 11 (x64) and an Administrator PowerShell prompt for installation. If Zig is not installed, `build.ps1` installs it automatically via `winget`.
+Requirements: Windows 11 (x64) and an Administrator PowerShell prompt for installation.
+
+### Option 1: Install from GitHub Releases (recommended, no compiler needed)
+
+1. Download the latest `win11-clipboard-expand-v*-win-x64.zip` from [GitHub Releases](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest) and extract it.
+2. Open an Administrator PowerShell prompt in the extracted folder and run:
 
 ```powershell
-# 1. Build dist\cbdhsvc_mod.dll and dist\cbdhsvc_ctl.exe (regular PowerShell)
-.\build.ps1
-
-# 2. Install and restart the clipboard service (Administrator PowerShell)
-.\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 > [!NOTE]
-> If PowerShell blocks local scripts with its default execution policy, run them via `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1` (and the same for `install.ps1` / `uninstall.ps1`).
+> Windows SmartScreen notice: prebuilt release binaries are compiled automatically on GitHub Actions from this repository, but they are not signed with a paid Authenticode certificate. If you download the `.zip` via a web browser, Windows SmartScreen may show an "Unknown publisher" warning (click `More info` -> `Run anyway`). Every release includes `SHA256SUMS.txt` and a GitHub Build Provenance Attestation (`gh attestation verify <zip> --repo ilko-nikolov/win11-clipboard-expand`). Downloading via PowerShell (`Invoke-WebRequest`) or building from source below avoids browser Mark-of-the-Web prompts.
 
-Verify everything is active at any time:
+### Option 2: Build from source
 
-```powershell
-& "C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe" status
-```
-
-Optional unit tests (verifies signature scanning on your installed `cbdhsvc.dll`, patching round-trips, Vault integrity, and the mass-deletion guard without touching your live service):
+If Zig is not installed, `build.ps1` installs it automatically via `winget`.
 
 ```powershell
-.\test.ps1
+# 1. Build dist\cbdhsvc_mod.dll and dist\cbdhsvc_ctl.exe (regular PowerShell)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+# 2. Install and restart the clipboard service (Administrator PowerShell)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+After installation, `C:\Program Files\Win11ClipboardExpand` is added to system `PATH` (pass `-NoPath` to `install.ps1` to skip). Verify everything is active from any new terminal:
+
+```powershell
+cbdhsvc_ctl status
+```
+
+Optional unit and CLI tests (verifies signature scanning on your installed `cbdhsvc.dll`, patching round-trips, Vault integrity, mass-deletion guard, and JSON CLI contracts without touching your live service):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
+```
+
+## For AI agents
+
+This project is designed to be inspected, configured, and maintained cleanly by local AI coding/desktop agents without interactive prompts or manual registry editing:
+
+- Every command in `cbdhsvc_ctl.exe` accepts `--json` for structured machine-readable output (including `adminRequired` error hints), plus `--help` and `--version`.
+- Runtime settings can be inspected and modified through `cbdhsvc_ctl config get --json`, `cbdhsvc_ctl config set <key> <value> --json`, and `cbdhsvc_ctl config reset [<key>|all] --json`.
+- A ready-to-use Agent Skill is bundled at [skills/win11-clipboard-expand/SKILL.md](skills/win11-clipboard-expand/SKILL.md) (and included in every Release archive), covering automated download with SHA-256 verification, status checks, limit tuning, archive recovery, and troubleshooting.
 
 ## Uninstall
 
@@ -106,15 +127,27 @@ Default values live in `src/config.h` and can be edited there or overridden dire
 | Runtime registry overrides | `1` (on) | `ALLOW_REGISTRY_OVERRIDES` | `-NoRegistryOverrides` |
 | Vault backup subpath | `ClipboardVault\Pinned` | `DEFAULT_VAULT_SUBPATH` | Edit `src/config.h` |
 
-`install.ps1` also accepts `-Rebuild` and `-InstallDir <path>`.
+`build.ps1` also accepts `-Version <semver>`, and `install.ps1` accepts `-Rebuild`, `-NoPath`, and `-InstallDir <path>`.
 
 </details>
 
 <details>
-<summary>Runtime registry overrides (no recompile needed)</summary>
+<summary>Runtime settings via CLI or registry (no recompile needed)</summary>
 
-When `ALLOW_REGISTRY_OVERRIDES` is `1` (default), you can create values under `HKCU\Software\Microsoft\Clipboard` and run `cbdhsvc_ctl.exe restart-service`:
+When `ALLOW_REGISTRY_OVERRIDES` is `1` (default), you can adjust settings directly via `cbdhsvc_ctl` without editing the registry by hand:
 
+```powershell
+cbdhsvc_ctl config get
+cbdhsvc_ctl config set max-item-mb 256
+cbdhsvc_ctl config set max-pinned 1000
+cbdhsvc_ctl config set persist-unpinned true
+cbdhsvc_ctl config reset all
+cbdhsvc_ctl restart-service
+```
+
+Supported keys (`config set` / `config reset`): `max-pinned`, `max-history`, `max-item-mb`, `max-disk-mb`, `max-total-mb`, `persist-unpinned`, `archive-unpinned`, `max-archive`, `open-retry-ms`, `vault-subpath`.
+
+Underlying registry values under `HKCU\Software\Microsoft\Clipboard`:
 - `DWORD`: `ModMaxPinnedItems`, `ModMaxHistoryItems`, `ModMaxItemSizeMB`, `ModMaxDiskItemSizeMB`, `ModMaxTotalSizeMB`, `ModPersistUnpinnedHistory`, `ModArchiveUnpinned`, `ModMaxArchiveItems`, `ModOpenClipboardRetryMs`
 - `REG_SZ` or `REG_EXPAND_SZ`: `ModVaultSubpath` (relative to `%LOCALAPPDATA%` or an absolute drive path)
 
@@ -123,17 +156,22 @@ When `ALLOW_REGISTRY_OVERRIDES` is `1` (default), you can create values under `H
 <details>
 <summary>CLI commands and log files (cbdhsvc_ctl.exe)</summary>
 
-After installation, `cbdhsvc_ctl.exe` is located at `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`:
+After installation, `cbdhsvc_ctl.exe` is on system `PATH` at `C:\Program Files\Win11ClipboardExpand\cbdhsvc_ctl.exe`. Every command accepts `--json` for structured output:
 
 ```powershell
-cbdhsvc_ctl.exe status                         # Inspect ServiceDll, live RAM limits, ole32 IAT hook, and Vault
-cbdhsvc_ctl.exe vault-backup                   # Copy new/updated System Pinned items to Vault manually
-cbdhsvc_ctl.exe vault-restore                  # Restore missing/incomplete Vault items to System Pinned
-cbdhsvc_ctl.exe archive-list                   # List items saved in UnpinnedArchive with timestamps and sizes
-cbdhsvc_ctl.exe archive-restore <{GUID}|all>   # Restore archived item(s) back into Vault and System Pinned
-cbdhsvc_ctl.exe live-patch                     # Patch running cbdhsvc in RAM without restarting
-cbdhsvc_ctl.exe restart-service                # Stop service, restore Vault, start service
-cbdhsvc_ctl.exe self-heal                      # Verify/repair ServiceDll registration after Windows Updates
+cbdhsvc_ctl status [--json]                        # Inspect ServiceDll, live RAM limits, ole32 IAT hook, and Vault
+cbdhsvc_ctl config get [--json]                    # Show effective settings (defaults + HKCU overrides)
+cbdhsvc_ctl config set <key> <value> [--json]      # Write a validated runtime override
+cbdhsvc_ctl config reset [<key>|all] [--json]      # Remove override(s) back to compiled defaults
+cbdhsvc_ctl vault-backup [--json]                  # Copy new/updated System Pinned items to Vault manually
+cbdhsvc_ctl vault-restore [--json]                 # Restore missing/incomplete Vault items to System Pinned
+cbdhsvc_ctl archive-list [--json]                  # List items saved in UnpinnedArchive with timestamps and sizes
+cbdhsvc_ctl archive-restore <{GUID}|all> [--json]  # Restore archived item(s) back into Vault and System Pinned
+cbdhsvc_ctl live-patch [--json]                    # Patch running cbdhsvc in RAM without restarting
+cbdhsvc_ctl restart-service [--json]               # Stop service, restore Vault, start service
+cbdhsvc_ctl self-heal [--json]                     # Verify/repair ServiceDll registration after Windows Updates
+cbdhsvc_ctl --version [--json]                     # Print version info
+cbdhsvc_ctl --help                                 # Show full usage
 ```
 
 Logs rotate automatically at 64 KiB:

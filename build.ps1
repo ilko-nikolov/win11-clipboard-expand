@@ -9,7 +9,8 @@ param(
     [switch]$DisableUnpinnedArchive,
     [int]$MaxArchiveItems = -1,
     [int]$OpenRetryMs = -1,
-    [switch]$NoRegistryOverrides
+    [switch]$NoRegistryOverrides,
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +56,13 @@ if ($DisableUnpinnedArchive)   { $defines += "-DDEFAULT_ARCHIVE_UNPINNED=0" }
 if ($MaxArchiveItems -ge 0)    { $defines += "-DDEFAULT_MAX_ARCHIVE_ITEMS=$($MaxArchiveItems)U" }
 if ($OpenRetryMs -ge 0)        { $defines += "-DDEFAULT_OPEN_CLIPBOARD_RETRY_MS=$($OpenRetryMs)U" }
 if ($NoRegistryOverrides)      { $defines += "-DALLOW_REGISTRY_OVERRIDES=0" }
+if (-not [string]::IsNullOrWhiteSpace($Version)) {
+    $cleanVer = $Version.Trim().TrimStart('v')
+    if ($cleanVer -notmatch '^[0-9A-Za-z._-]+$') {
+        throw "Invalid -Version value '$Version'."
+    }
+    $defines += "-DAPP_VERSION=\`"$cleanVer\`""
+}
 
 $commonFlags = @(
     "-target", "x86_64-windows-gnu",

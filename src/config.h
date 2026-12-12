@@ -8,6 +8,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#ifndef APP_VERSION
+#define APP_VERSION "1.1.0"
+#endif
+
 // ============================================================================
 // Compile-time configuration flags
 // Edit these constants before compiling, or pass overrides to build.ps1.
@@ -96,6 +100,14 @@ typedef struct UnlockerConfig {
 // Loads compile-time defaults, resolves universal %LOCALAPPDATA% paths,
 // and applies optional HKCU registry overrides if ALLOW_REGISTRY_OVERRIDES is 1.
 void Config_LoadEffective(UnlockerConfig *cfg);
+
+// Writes a validated runtime override to HKCU\Software\Microsoft\Clipboard\Mod*.
+// Supported keys: max-pinned, max-history, max-item-mb, max-disk-mb, max-total-mb,
+// persist-unpinned, archive-unpinned, max-archive, open-retry-ms, vault-subpath.
+bool Config_SetOverrideByKey(const WCHAR *key, const WCHAR *value, char *outErrMsg, size_t errChars);
+
+// Deletes a single HKCU override key (or "all") to revert back to compile-time defaults.
+bool Config_ResetOverrideByKey(const WCHAR *keyOrAll, uint32_t *outDeletedCount, char *outErrMsg, size_t errChars);
 
 // Resolves %ProgramData%\Win11ClipboardExpand\selfheal.log for SYSTEM-context logging.
 bool Config_GetSystemLogPathW(WCHAR *outPath, size_t outChars);

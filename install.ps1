@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$Rebuild,
+    [switch]$NoPath,
     [string]$InstallDir = (Join-Path $env:ProgramFiles "Win11ClipboardExpand")
 )
 
@@ -15,9 +16,54 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DistDir = Join-Path $Root "dist"
 $SrcModDll = Join-Path $DistDir "cbdhsvc_mod.dll"
 $SrcCtlExe = Join-Path $DistDir "cbdhsvc_ctl.exe"
+$BuildScript = Join-Path $Root "build.ps1"
 
 if ($Rebuild -or -not (Test-Path $SrcModDll) -or -not (Test-Path $SrcCtlExe)) {
-    & (Join-Path $Root "build.ps1")
+    if (-not (Test-Path $BuildScript)) {
+        throw "Prebuilt binaries not found in '$DistDir' and build.ps1 is not present. Download a full release archive or clone the repository to build from source."
+    }
+    & $BuildScript
+}
+
+# Strip Mark-of-the-Web (Zone.Identifier) from downloaded release binaries before running/installing
+Unblock-File -Path $SrcModDll, $SrcCtlExe -ErrorAction SilentlyContinue
+
+function Add-DirectoryToMachinePath([string]$DirPath) {
+    $envSubKey = "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($envSubKey, $true)
+    if (-not $key) { return $false }
+    try {
+        $rawPath = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $targetNorm = $DirPath.Trim().TrimEnd('\')
+        $parts = @($rawPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        foreach ($p in $parts) {
+            if ($p.Trim().TrimEnd('\') -ieq $targetNorm) {
+                return $false
+            }
+        }
+        $newPath = if ([string]::IsNullOrWhiteSpace($rawPath)) {
+            $targetNorm
+        } elseif ($rawPath.EndsWith(';')) {
+            "$rawPath$targetNorm"
+        } else {
+            "$rawPath;$targetNorm"
+        }
+        $key.SetValue("Path", $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        if (($env:Path -split ';') -notcontains $targetNorm) {
+            $env:Path = "$env:Path;$targetNorm"
+        }
+        try {
+            $sig = '[DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+            $type = Add-Type -MemberDefinition $sig -Name "Win32EnvNotifyInstall" -Namespace "Win11ClipExpand" -PassThru -ErrorAction SilentlyContinue
+            if ($type) {
+                $res = [UIntPtr]::Zero
+                [void]$type::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 2, 3000, [ref]$res)
+            }
+        } catch {}
+        return $true
+    } finally {
+        $key.Dispose()
+    }
 }
 
 # Step 1: Back up current user pinned clipboard history BEFORE touching service state
@@ -42,7 +88,14 @@ $DstModDll = Join-Path $InstallDir "cbdhsvc_mod.dll"
 $DstCtlExe = Join-Path $InstallDir "cbdhsvc_ctl.exe"
 Copy-Item -Path $SrcModDll -Destination $DstModDll -Force
 Copy-Item -Path $SrcCtlExe -Destination $DstCtlExe -Force
+Unblock-File -Path $DstModDll, $DstCtlExe -ErrorAction SilentlyContinue
 Write-Host "Installed binaries to $InstallDir"
+
+if (-not $NoPath) {
+    if (Add-DirectoryToMachinePath $InstallDir) {
+        Write-Host "Added $InstallDir to system PATH (open a new terminal to invoke 'cbdhsvc_ctl' directly)."
+    }
+}
 
 # Step 4: Configure ServiceDll in HKLM\SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters
 $RegSubKey = "SYSTEM\CurrentControlSet\Services\cbdhsvc\Parameters"

@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.Trim().TrimStart('v')
+          if ($ver -notmatch '^[0-9A-Za-z._-]+$') { throw "Invalid tag '$tag'" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build release binaries
+        shell: pwsh
+        run: .\build.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Verify DLL imports (Windows system DLLs only)
+        shell: pwsh
+        run: |
+          $code = @'
+          import struct, sys
+
+          allowed_exact = {'KERNEL32.dll', 'USER32.dll', 'ADVAPI32.dll', 'SHELL32.dll'}
+          with open(r'dist\cbdhsvc_mod.dll', 'rb') as f:
+              d = f.read()
+          e = struct.unpack_from('<I', d, 0x3C)[0]
+          ns = struct.unpack_from('<H', d, e+6)[0]
+          os_ = struct.unpack_from('<H', d, e+20)[0]
+          secs = [struct.unpack_from('<IIII', d, e+24+os_+i*40+8) for i in range(ns)]
+          def r2o(r):
+              for vs,va,rs,rp in secs:
+                  if va <= r < va + max(vs, rs):
+                      return rp + (r - va)
+          irva, _ = struct.unpack_from('<II', d, e+24+112+8)
+          off = r2o(irva)
+          dlls = []
+          while True:
+              oft, ts, fc, nr, ft = struct.unpack_from('<IIIII', d, off)
+              if nr == 0:
+                  break
+              no = r2o(nr)
+              dlls.append(d[no:d.find(b'\x00', no)].decode('latin1'))
+              off += 20
+          print('cbdhsvc_mod.dll imports:', dlls)
+          bad = [x for x in dlls if x not in allowed_exact and not x.lower().startswith('api-ms-win-crt-')]
+          if bad:
+              print('ERROR: Unexpected non-system imports:', bad, file=sys.stderr)
+              sys.exit(1)
+          '@
+          $code | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run unit and CLI tests
+        shell: pwsh
+        run: .\test.ps1
+
+      - name: Upload unsigned binaries artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: win11-clipboard-expand-binaries-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/cbdhsvc_mod.dll
+            dist/cbdhsvc_ctl.exe
+
+      - name: Package release archive and SHA256SUMS
+        id: pkg
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zipName = "win11-clipboard-expand-$tag-win-x64.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "release-stage"
+          $outDir = Join-Path $env:RUNNER_TEMP "release-out"
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "dist"), (Join-Path $stage "docs"), (Join-Path $stage "skills\win11-clipboard-expand"), $outDir | Out-Null
+
+          Copy-Item "dist\cbdhsvc_mod.dll" (Join-Path $stage "dist\")
+          Copy-Item "dist\cbdhsvc_ctl.exe" (Join-Path $stage "dist\")
+          Copy-Item "install.ps1" $stage
+          Copy-Item "uninstall.ps1" $stage
+          Copy-Item "README.md" $stage
+          Copy-Item "LICENSE" $stage
+          Copy-Item "docs\README.bg.md" (Join-Path $stage "docs\")
+          Copy-Item "skills\win11-clipboard-expand\SKILL.md" (Join-Path $stage "skills\win11-clipboard-expand\")
+
+          $zipPath = Join-Path $outDir $zipName
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -Force
+
+          $sumPath = Join-Path $outDir "SHA256SUMS.txt"
+          $hZip = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hDll = (Get-FileHash "dist\cbdhsvc_mod.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hExe = (Get-FileHash "dist\cbdhsvc_ctl.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+              "$hZip  $zipName"
+              "$hDll  dist/cbdhsvc_mod.dll"
+              "$hExe  dist/cbdhsvc_ctl.exe"
+          ) | Set-Content -Path $sumPath -Encoding ascii
+
+          Get-Content $sumPath
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_path=$zipPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sum_path=$sumPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            ${{ steps.pkg.outputs.zip_path }}
+            dist/cbdhsvc_mod.dll
+            dist/cbdhsvc_ctl.exe
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zipName = "${{ steps.pkg.outputs.zip_name }}"
+          $zipPath = "${{ steps.pkg.outputs.zip_path }}"
+          $sumPath = "${{ steps.pkg.outputs.sum_path }}"
+          $sums = (Get-Content $sumPath) -join "`n"
+
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $template = @'
+          ## Win11 Clipboard Expand __TAG__ (Windows 11 x64)
+
+          Prebuilt binaries compiled directly from this repository on GitHub Actions (`windows-latest`, Zig `0.17.1`, zero external runtime DLLs). No compiler installation required.
+
+          ### Quick install (Administrator PowerShell)
+
+          1. Download and extract `__ZIP_NAME__`.
+          2. Run inside the extracted folder:
+          ```powershell
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          ```
+          3. Verify status from any terminal:
+          ```powershell
+          cbdhsvc_ctl status
+          ```
+
+          > [!NOTE]
+          > Windows SmartScreen notice: these binaries are open-source and are not signed with a paid Authenticode certificate. If you download the archive through a web browser, Windows SmartScreen may show an "Unknown publisher" warning (click `More info` -> `Run anyway`). Downloading via PowerShell (`Invoke-WebRequest`) or building locally from source (`.\build.ps1`) avoids Mark-of-the-Web prompts. You can verify the files against `SHA256SUMS.txt` below or via GitHub Build Provenance Attestation:
+          > `gh attestation verify __ZIP_NAME__ --repo __REPO__`
+
+          ### SHA-256 checksums
+
+          ```text
+          __SUMS__
+          ```
+          '@
+          $notes = $template.
+            Replace('__TAG__', $tag).
+            Replace('__ZIP_NAME__', $zipName).
+            Replace('__REPO__', "${{ github.repository }}").
+            Replace('__SUMS__', $sums)
+          $notes | Set-Content -Path $notesPath -Encoding utf8
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zipPath $sumPath --clobber
+            gh release edit $tag --notes-file $notesPath
+          } else {
+            gh release create $tag $zipPath $sumPath --title "Win11 Clipboard Expand $tag" --notes-file $notesPath
+          }

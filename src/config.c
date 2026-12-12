@@ -271,6 +271,200 @@ void Config_LoadEffective(UnlockerConfig *cfg) {
     Path_JoinW(cfg->vaultLogPath, MAX_UNLOCKER_PATH, cfg->vaultRootDir, L"service.log");
 }
 
+typedef enum ConfigOverrideKind {
+    OVR_UINT = 0,
+    OVR_BOOL = 1,
+    OVR_STR  = 2
+} ConfigOverrideKind;
+
+typedef struct ConfigOverrideSpec {
+    const WCHAR       *cliKey;
+    const WCHAR       *regName;
+    ConfigOverrideKind kind;
+    uint32_t           minVal;
+    uint32_t           maxVal;
+} ConfigOverrideSpec;
+
+static const ConfigOverrideSpec kOverrideSpecs[] = {
+    { L"max-pinned",       L"ModMaxPinnedItems",         OVR_UINT, 1U, 100000U },
+    { L"max-history",      L"ModMaxHistoryItems",        OVR_UINT, 1U, 100000U },
+    { L"max-item-mb",      L"ModMaxItemSizeMB",          OVR_UINT, 4U, 2048U   },
+    { L"max-disk-mb",      L"ModMaxDiskItemSizeMB",      OVR_UINT, 4U, 4096U   },
+    { L"max-total-mb",     L"ModMaxTotalSizeMB",         OVR_UINT, 4U, 8192U   },
+    { L"persist-unpinned", L"ModPersistUnpinnedHistory", OVR_BOOL, 0U, 1U      },
+    { L"archive-unpinned", L"ModArchiveUnpinned",        OVR_BOOL, 0U, 1U      },
+    { L"max-archive",      L"ModMaxArchiveItems",        OVR_UINT, 0U, 10000U  },
+    { L"open-retry-ms",    L"ModOpenClipboardRetryMs",   OVR_UINT, 0U, 10000U  },
+    { L"vault-subpath",    L"ModVaultSubpath",           OVR_STR,  0U, 0U      }
+};
+
+static const ConfigOverrideSpec *FindOverrideSpec(const WCHAR *key) {
+    if (!key || !*key) return NULL;
+    for (size_t i = 0; i < sizeof(kOverrideSpecs) / sizeof(kOverrideSpecs[0]); i++) {
+        if (_wcsicmp(kOverrideSpecs[i].cliKey, key) == 0 ||
+            _wcsicmp(kOverrideSpecs[i].regName, key) == 0) {
+            return &kOverrideSpecs[i];
+        }
+    }
+    return NULL;
+}
+
+static bool ParseStrictU32W(const WCHAR *s, uint32_t *outVal) {
+    if (!s || !*s || !outVal) return false;
+    uint64_t acc = 0;
+    for (const WCHAR *p = s; *p; p++) {
+        if (*p < L'0' || *p > L'9') return false;
+        acc = acc * 10ULL + (uint64_t)(*p - L'0');
+        if (acc > 0xFFFFFFFFULL) return false;
+    }
+    *outVal = (uint32_t)acc;
+    return true;
+}
+
+static bool ParseBoolW(const WCHAR *s, uint32_t *outVal) {
+    if (!s || !*s || !outVal) return false;
+    if (_wcsicmp(s, L"1") == 0 || _wcsicmp(s, L"true") == 0 || _wcsicmp(s, L"on") == 0 || _wcsicmp(s, L"yes") == 0) {
+        *outVal = 1U;
+        return true;
+    }
+    if (_wcsicmp(s, L"0") == 0 || _wcsicmp(s, L"false") == 0 || _wcsicmp(s, L"off") == 0 || _wcsicmp(s, L"no") == 0) {
+        *outVal = 0U;
+        return true;
+    }
+    return false;
+}
+
+bool Config_SetOverrideByKey(const WCHAR *key, const WCHAR *value, char *outErrMsg, size_t errChars) {
+    if (outErrMsg && errChars > 0) outErrMsg[0] = '\0';
+#if !ALLOW_REGISTRY_OVERRIDES
+    (void)key; (void)value;
+    if (outErrMsg && errChars > 0) {
+        snprintf(outErrMsg, errChars, "Registry overrides are disabled in this build (ALLOW_REGISTRY_OVERRIDES=0).");
+    }
+    return false;
+#else
+    if (!key || !value) {
+        if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Missing config key or value.");
+        return false;
+    }
+    const ConfigOverrideSpec *spec = FindOverrideSpec(key);
+    if (!spec) {
+        if (outErrMsg && errChars > 0) {
+            snprintf(outErrMsg, errChars,
+                "Unknown config key. Valid keys: max-pinned, max-history, max-item-mb, max-disk-mb, "
+                "max-total-mb, persist-unpinned, archive-unpinned, max-archive, open-retry-ms, vault-subpath.");
+        }
+        return false;
+    }
+
+    DWORD dwordVal = 0;
+    if (spec->kind == OVR_UINT) {
+        uint32_t parsed = 0;
+        if (!ParseStrictU32W(value, &parsed)) {
+            if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Expected a non-negative integer value.");
+            return false;
+        }
+        if (parsed < spec->minVal || parsed > spec->maxVal) {
+            if (outErrMsg && errChars > 0) {
+                snprintf(outErrMsg, errChars, "Value out of allowed range (%u..%u).", spec->minVal, spec->maxVal);
+            }
+            return false;
+        }
+        dwordVal = (DWORD)parsed;
+    } else if (spec->kind == OVR_BOOL) {
+        uint32_t parsed = 0;
+        if (!ParseBoolW(value, &parsed)) {
+            if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Expected boolean value (0/1/true/false/on/off).");
+            return false;
+        }
+        dwordVal = (DWORD)parsed;
+    } else if (spec->kind == OVR_STR) {
+        if (!value[0] || wcslen(value) >= MAX_UNLOCKER_PATH - 1) {
+            if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Path value must be non-empty and shorter than %d chars.", MAX_UNLOCKER_PATH);
+            return false;
+        }
+        if (wcsstr(value, L"..") != NULL) {
+            if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Path value cannot contain '..'.");
+            return false;
+        }
+    }
+
+    HKEY hKey = NULL;
+    LSTATUS st = RegCreateKeyExW(
+        HKEY_CURRENT_USER, CLIPBOARD_REG_SUBKEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL
+    );
+    if (st != ERROR_SUCCESS) {
+        if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Failed to open HKCU clipboard key (err=%ld).", (long)st);
+        return false;
+    }
+
+    if (spec->kind == OVR_STR) {
+        DWORD type = (wcschr(value, L'%') != NULL) ? REG_EXPAND_SZ : REG_SZ;
+        DWORD byteSz = (DWORD)((wcslen(value) + 1) * sizeof(WCHAR));
+        st = RegSetValueExW(hKey, spec->regName, 0, type, (const BYTE *)value, byteSz);
+    } else {
+        st = RegSetValueExW(hKey, spec->regName, 0, REG_DWORD, (const BYTE *)&dwordVal, sizeof(dwordVal));
+    }
+    RegCloseKey(hKey);
+
+    if (st != ERROR_SUCCESS) {
+        if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Failed to write registry override (err=%ld).", (long)st);
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool Config_ResetOverrideByKey(const WCHAR *keyOrAll, uint32_t *outDeletedCount, char *outErrMsg, size_t errChars) {
+    if (outDeletedCount) *outDeletedCount = 0;
+    if (outErrMsg && errChars > 0) outErrMsg[0] = '\0';
+
+    bool resetAll = (!keyOrAll || !*keyOrAll || _wcsicmp(keyOrAll, L"all") == 0);
+    const ConfigOverrideSpec *singleSpec = NULL;
+    if (!resetAll) {
+        singleSpec = FindOverrideSpec(keyOrAll);
+        if (!singleSpec) {
+            if (outErrMsg && errChars > 0) {
+                snprintf(outErrMsg, errChars, "Unknown config key. Pass a valid key or 'all'.");
+            }
+            return false;
+        }
+    }
+
+    HKEY hKey = NULL;
+    LSTATUS st = RegOpenKeyExW(HKEY_CURRENT_USER, CLIPBOARD_REG_SUBKEY, 0, KEY_SET_VALUE, &hKey);
+    if (st == ERROR_FILE_NOT_FOUND) {
+        return true; // Nothing to delete
+    }
+    if (st != ERROR_SUCCESS) {
+        if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Failed to open HKCU clipboard key (err=%ld).", (long)st);
+        return false;
+    }
+
+    uint32_t deleted = 0;
+    if (resetAll) {
+        for (size_t i = 0; i < sizeof(kOverrideSpecs) / sizeof(kOverrideSpecs[0]); i++) {
+            LSTATUS delSt = RegDeleteValueW(hKey, kOverrideSpecs[i].regName);
+            if (delSt == ERROR_SUCCESS) {
+                deleted++;
+            }
+        }
+    } else {
+        LSTATUS delSt = RegDeleteValueW(hKey, singleSpec->regName);
+        if (delSt == ERROR_SUCCESS) {
+            deleted++;
+        } else if (delSt != ERROR_FILE_NOT_FOUND) {
+            RegCloseKey(hKey);
+            if (outErrMsg && errChars > 0) snprintf(outErrMsg, errChars, "Failed to delete registry value (err=%ld).", (long)delSt);
+            return false;
+        }
+    }
+
+    RegCloseKey(hKey);
+    if (outDeletedCount) *outDeletedCount = deleted;
+    return true;
+}
+
 static HANDLE OpenLogFileWithDirRetry(const WCHAR *logPath) {
     const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     HANDLE hFile = CreateFileW(
