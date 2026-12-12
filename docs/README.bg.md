@@ -1,6 +1,7 @@
 # Win11 Clipboard Expand (Български)
 
 [![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0078D4?style=flat-square)](https://github.com/ilko-nikolov/win11-clipboard-expand)
+[![CI](https://img.shields.io/github/actions/workflow/status/ilko-nikolov/win11-clipboard-expand/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/ilko-nikolov/win11-clipboard-expand/actions/workflows/ci.yml)
 [![Language](https://img.shields.io/badge/C11-Zig%20cc-F7A41D?style=flat-square)](https://ziglang.org/)
 [![Background apps](https://img.shields.io/badge/extra%20processes-0-2EA043?style=flat-square)](#как-работи-под-капака)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](../LICENSE)
@@ -10,6 +11,8 @@
 Премахва две досадни ограничения вградени в историята на клипборда на Windows 11 (`Win + V`): тихото изчезване на скрийншотите на цял екран и тавана от 25 закачени елемента.
 
 Разширението работи директно вътре в системната услуга за клипборда (`cbdhsvc`). Няма допълнителна фонова програма, няма икона в tray-я и не сменя интерфейса. Продължаваш да ползваш стандартното меню `Win + V`, но големите скрийншоти вече се запазват, а закачените елементи могат да са стотици.
+
+[![Свали последната версия](https://img.shields.io/github/v/release/ilko-nikolov/win11-clipboard-expand?style=for-the-badge&label=Download%20Latest%20Release&color=2EA043)](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest)
 
 > [!NOTE]
 > Код, написан от ИИ: този проект (reverse engineering, C кодът, PowerShell скриптовете, тестовете и документацията) е написан от изкуствен интелект, последно одитиран и доработен с Gemini 4 Neon (Extra High), под човешко насочване и проверен на реален Windows 11 компютър.

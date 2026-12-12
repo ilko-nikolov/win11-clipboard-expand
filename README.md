@@ -1,6 +1,7 @@
 # Win11 Clipboard Expand
 
 [![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0078D4?style=flat-square)](https://github.com/ilko-nikolov/win11-clipboard-expand)
+[![CI](https://img.shields.io/github/actions/workflow/status/ilko-nikolov/win11-clipboard-expand/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/ilko-nikolov/win11-clipboard-expand/actions/workflows/ci.yml)
 [![Language](https://img.shields.io/badge/C11-Zig%20cc-F7A41D?style=flat-square)](https://ziglang.org/)
 [![Background apps](https://img.shields.io/badge/extra%20processes-0-2EA043?style=flat-square)](#how-it-works-under-the-hood)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
@@ -10,6 +11,8 @@
 Fix two built-in limits of Windows 11 Clipboard History (`Win + V`): full-screen screenshots getting silently dropped, and pinned items stopping at 25.
 
 This extension runs inside Windows' existing clipboard service (`cbdhsvc`). It adds no tray icon, no extra background `.exe`, and no replacement UI. You keep using the normal `Win + V` menu, except large screenshots actually save and you can pin hundreds of items.
+
+[![Download Latest Release](https://img.shields.io/github/v/release/ilko-nikolov/win11-clipboard-expand?style=for-the-badge&label=Download%20Latest%20Release&color=2EA043)](https://github.com/ilko-nikolov/win11-clipboard-expand/releases/latest)
 
 > [!NOTE]
 > AI-written codebase: this project (reverse engineering, C implementation, PowerShell scripts, tests, and documentation) was written by AI, most recently audited and refined with Gemini 4 Neon (Extra High), under human direction and verified on a live Windows 11 machine.
